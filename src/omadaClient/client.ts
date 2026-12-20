@@ -12,6 +12,7 @@ import type {
     RateLimitProfile,
     UpdateClientRateLimitRequest,
 } from '../types/index.js';
+import { assertSecondWindow } from '../utils/time-window.js';
 
 import type { RequestHandler } from './request.js';
 import type { SiteOperations } from './site.js';
@@ -350,11 +351,18 @@ export class ClientOperations {
     /**
      * Get historical client count trend over a time range.
      * OperationId: getPastClientNum
+     *
+     * `start` and `end` are Unix SECONDS, matching the OpenAPI contract, and are validated
+     * (both required, no milliseconds values, no reversed window) before any request.
+     * The controller reads these query parameters as MILLISECONDS despite the spec
+     * (verified on controller 6.3.0.111: seconds windows, even 0..now, always return a total of 0),
+     * so the bounds are multiplied by 1000 on the wire.
      */
     public async getPastClientNum(start: number, end: number, siteId?: string, customHeaders?: CustomHeaders): Promise<unknown> {
+        assertSecondWindow({ start, end });
         const resolvedSiteId = await this.site.resolveSiteId(siteId);
         const path = this.buildPath(`/sites/${encodeURIComponent(resolvedSiteId)}/dashboard/past-client-num`);
-        const response = await this.request.get<OmadaApiResponse<unknown>>(path, { start, end }, customHeaders);
+        const response = await this.request.get<OmadaApiResponse<unknown>>(path, { start: start * 1000, end: end * 1000 }, customHeaders);
         return this.request.ensureSuccess(response);
     }
 }

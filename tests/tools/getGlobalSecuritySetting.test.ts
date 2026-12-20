@@ -53,6 +53,28 @@ describe('tools/getGlobalSecuritySetting', () => {
             });
         });
 
+        it('documents seconds for the time range', () => {
+            registerGetGlobalSecuritySettingTool(mockServer, mockClient);
+            const config = vi.mocked(mockServer.registerTool).mock.calls[0][1] as {
+                description: string;
+                inputSchema: Record<string, { description?: string }>;
+            };
+            expect(config.description).toMatch(/^\[DEPRECATED\]/);
+            expect(config.description).toContain('Unix timestamps in seconds');
+            expect(config.inputSchema.startTime.description).toContain('seconds');
+            expect(config.inputSchema.endTime.description).toContain('seconds');
+            expect(config.inputSchema.startTime.description).not.toContain('milliseconds');
+        });
+
+        it.each([
+            [{ startTime: 1682000000000, endTime: 1682086400000 }, 'looks like Unix milliseconds'],
+            [{ startTime: 1682086400, endTime: 1682000000 }, 'is after endTime'],
+        ])('rejects invalid window %j before calling the controller', async (window, message) => {
+            registerGetGlobalSecuritySettingTool(mockServer, mockClient);
+            await expect(toolHandler({ archived: false, page: 1, pageSize: 10, ...window }, { sessionId: 'test' })).rejects.toThrow(message);
+            expect(mockClient.getThreatList).not.toHaveBeenCalled();
+        });
+
         it('should handle errors', async () => {
             (mockClient.getThreatList as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('fail'));
             registerGetGlobalSecuritySettingTool(mockServer, mockClient);

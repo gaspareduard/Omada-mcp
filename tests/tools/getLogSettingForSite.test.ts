@@ -62,6 +62,27 @@ describe('tools/getLogSettingForSite', () => {
             });
         });
 
+        it('exposes notification event type codes as logKey', async () => {
+            const mockData = {
+                webhookConfig: { webhookEnable: false },
+                logNotifications: [
+                    { key: 'OSW_DET_LOOP', ...{ shortMsg: 'Detected Loops', alert: true, event: false, email: true, webhook: false } },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            };
+            (mockClient.getLogSettingForSite as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+            registerGetLogSettingForSiteTool(mockServer, mockClient);
+            const result = (await toolHandler({}, { sessionId: 'test-session' })) as { structuredContent: unknown };
+            expect(result.structuredContent).toEqual({
+                webhookConfig: { webhookEnable: false },
+                logNotifications: [
+                    { ...{ shortMsg: 'Detected Loops', alert: true, event: false, email: true, webhook: false }, logKey: 'OSW_DET_LOOP' },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            });
+            expect(mockData.logNotifications[0]).toHaveProperty('key', 'OSW_DET_LOOP');
+        });
+
         it('should handle errors', async () => {
             const error = new Error('API error');
             (mockClient.getLogSettingForSite as ReturnType<typeof vi.fn>).mockRejectedValue(error);

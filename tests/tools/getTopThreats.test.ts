@@ -1,70 +1,75 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OmadaClient } from '../../src/omadaClient/index.js';
+import type { RequestHandler } from '../../src/omadaClient/request.js';
+import { SecurityOperations } from '../../src/omadaClient/security.js';
 import { registerGetTopThreatsTool } from '../../src/tools/getTopThreats.js';
+import type { OmadaApiResponse } from '../../src/types/index.js';
 import * as loggerModule from '../../src/utils/logger.js';
+import { toolHarness } from '../helpers/toolHarness.js';
+
+const NOW_MS = 1_700_000_000_750;
+const NOW_S = 1_700_000_000;
 
 describe('tools/getTopThreats', () => {
-    let mockServer: McpServer;
-    let mockClient: OmadaClient;
-    let toolHandler: (args: unknown, extra: { sessionId?: string }) => Promise<unknown>;
-
     beforeEach(() => {
-        mockServer = {
-            registerTool: vi.fn((name, schema, handler) => {
-                toolHandler = handler;
-            }),
-        } as unknown as McpServer;
-
-        mockClient = {
-            getTopThreats: vi.fn(),
-        } as unknown as OmadaClient;
-
-        vi.spyOn(loggerModule.logger, 'info').mockImplementation(() => {
-            // Mock implementation
-        });
-        vi.spyOn(loggerModule.logger, 'error').mockImplementation(() => {
-            // Mock implementation
-        });
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date(NOW_MS));
+        vi.spyOn(loggerModule.logger, 'info').mockImplementation(() => undefined);
+        vi.spyOn(loggerModule.logger, 'error').mockImplementation(() => undefined);
     });
 
     afterEach(() => {
+        vi.useRealTimers();
         vi.restoreAllMocks();
     });
 
-    describe('registerGetTopThreatsTool', () => {
-        it('should register the getTopThreats tool with correct schema', () => {
-            registerGetTopThreatsTool(mockServer, mockClient);
-            expect(mockServer.registerTool).toHaveBeenCalledWith('getTopThreats', expect.any(Object), expect.any(Function));
-        });
+    function setup(result: unknown = { geo: [{ country: 'US', count: 4 }], classification: [] }) {
+        const get = vi.fn(async () => ({ errorCode: 0, result }));
+        const request = { get, ensureSuccess: (response: OmadaApiResponse<unknown>) => response.result } as unknown as RequestHandler;
+        const client = new SecurityOperations(request, (path) => `/openapi/v1/controller${path}`);
+        return { get, tool: toolHarness(registerGetTopThreatsTool, client) };
+    }
 
-        it('should execute successfully', async () => {
-            const mockData = [{ id: 'threat-1', count: 42 }];
-            (mockClient.getTopThreats as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+    it('queries the last 24 hours in seconds by default and returns the geo/classification object', async () => {
+        const { get, tool } = setup();
 
-            registerGetTopThreatsTool(mockServer, mockClient);
+        const result = await tool.invoke();
 
-            const result = await toolHandler({}, { sessionId: 'test-session' });
+        expect(get).toHaveBeenCalledExactlyOnceWith(
+            '/openapi/v1/controller/security/threat-management/top',
+            { startTime: NOW_S - 86_400, endTime: NOW_S },
+            undefined
+        );
+        expect(result).toEqual({ geo: [{ country: 'US', count: 4 }], classification: [] });
+    });
 
-            expect(mockClient.getTopThreats).toHaveBeenCalledWith(undefined);
-            expect(result).toEqual({
-                content: [{ type: 'text', text: JSON.stringify(mockData, null, 2) }],
-            });
-        });
+    it('passes an explicit seconds window and custom headers', async () => {
+        const { get, tool } = setup({ geo: [], classification: [] });
+        const headers = { 'X-Test': '1' };
 
-        it('should handle errors', async () => {
-            const error = new Error('API error');
-            (mockClient.getTopThreats as ReturnType<typeof vi.fn>).mockRejectedValue(error);
+        await tool.invoke({ startTime: 1_682_000_000, endTime: 1_682_086_400, customHeaders: headers });
 
-            registerGetTopThreatsTool(mockServer, mockClient);
+        expect(get).toHaveBeenCalledExactlyOnceWith(
+            '/openapi/v1/controller/security/threat-management/top',
+            { startTime: 1_682_000_000, endTime: 1_682_086_400 },
+            headers
+        );
+    });
 
-            await expect(toolHandler({}, { sessionId: 'test-session' })).rejects.toThrow('API error');
+    it.each([
+        [{ endTime: 1_682_086_400 }, 'Provide both startTime and endTime in Unix seconds.'],
+        [{ startTime: 1_682_000_000_000, endTime: 1_682_086_400_000 }, 'looks like Unix milliseconds'],
+        [{ startTime: 1_682_086_400, endTime: 1_682_000_000 }, 'is after endTime'],
+    ])('rejects invalid window %j before any request', async (window, message) => {
+        const { get, tool } = setup();
 
-            expect(loggerModule.logger.error).toHaveBeenCalledWith('Tool failed', {
-                tool: 'getTopThreats',
-                sessionId: 'test-session',
-                error: 'API error',
-            });
-        });
+        await expect(tool.invoke(window)).rejects.toThrow(message);
+        expect(get).not.toHaveBeenCalled();
+        expect(loggerModule.logger.error).toHaveBeenCalledWith('Tool failed', expect.objectContaining({ tool: 'getTopThreats' }));
+    });
+
+    it('rejects non-integer bounds in the schema', () => {
+        const { tool } = setup();
+
+        expect(tool.schema().safeParse({ startTime: 1.5, endTime: 2 }).success).toBe(false);
     });
 });

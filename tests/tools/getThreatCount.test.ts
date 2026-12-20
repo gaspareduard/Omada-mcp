@@ -38,8 +38,15 @@ describe('tools/getThreatCount', () => {
             expect(mockServer.registerTool).toHaveBeenCalledWith('getThreatCount', expect.any(Object), expect.any(Function));
         });
 
+        it('describes the severity levels the controller returns', () => {
+            registerGetThreatCountTool(mockServer, mockClient);
+            const { description } = vi.mocked(mockServer.registerTool).mock.calls[0][1] as { description: string };
+            expect(description).toContain('critical, major, moderate, minor, low');
+            expect(description).not.toContain('high');
+        });
+
         it('should execute successfully with startTime and endTime', async () => {
-            const mockData = { critical: 2, high: 5, medium: 10, low: 20 };
+            const mockData = { critical: 2, major: 5, moderate: 10, minor: 1, low: 20 };
             (mockClient.getThreatSeverity as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
             registerGetThreatCountTool(mockServer, mockClient);
             const result = await toolHandler({ startTime: 1682000000, endTime: 1682086400 }, { sessionId: 'test-session' });

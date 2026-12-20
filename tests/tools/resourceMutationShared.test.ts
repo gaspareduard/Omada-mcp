@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 
-import { OmadaApiError } from '../../src/omadaClient/request.js';
+import { OmadaApiError, OmadaHttpError } from '../../src/omadaClient/request.js';
 import {
     attemptWrite,
     dryRunSchema,
@@ -69,6 +69,16 @@ describe('tools/resourceMutationShared', () => {
 
         it('rethrows local validation errors', async () => {
             await expect(attemptWrite('x', 'update', async () => z.string().parse(1))).rejects.toBeInstanceOf(z.ZodError);
+        });
+
+        it('keeps a controller HTML 400 (OmadaHttpError) outcome-unknown, not a definite rejection', async () => {
+            const failure = new OmadaHttpError(
+                400,
+                'POST',
+                '/sites/s1/routing/static-routes',
+                'Controller rejected the request parameters (HTTP 400, non-JSON response)'
+            );
+            await expect(attemptWrite('static route', 'creation', () => Promise.reject(failure))).resolves.toEqual({ acknowledged: false });
         });
 
         it('treats transport failures as unacknowledged without echoing them', async () => {

@@ -38,6 +38,26 @@ describe('LogOperations', () => {
         logOps = new LogOperations(mockRequest, mockSite, mockBuildPath);
     });
 
+    const START = 1678060800000;
+    const END = 1678665599999;
+    type EventAlertMethod = 'listSiteEvents' | 'listSiteAlerts' | 'listGlobalEvents' | 'listGlobalAlerts';
+    const eventAlertMethods: EventAlertMethod[] = ['listSiteEvents', 'listSiteAlerts', 'listGlobalEvents', 'listGlobalAlerts'];
+
+    /** Call any event/alert method with loosely typed options (to exercise runtime validation). */
+    function callEventAlert(method: EventAlertMethod, options: Record<string, unknown>): Promise<unknown> {
+        const loose = options as never;
+        switch (method) {
+            case 'listSiteEvents':
+                return logOps.listSiteEvents(loose, 'site-123');
+            case 'listSiteAlerts':
+                return logOps.listSiteAlerts(loose, 'site-123');
+            case 'listGlobalEvents':
+                return logOps.listGlobalEvents(loose);
+            default:
+                return logOps.listGlobalAlerts(loose);
+        }
+    }
+
     it.each([
         ['listSiteEvents', 'events'],
         ['listSiteAlerts', 'alerts'],
@@ -45,11 +65,12 @@ describe('LogOperations', () => {
         vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse());
         const headers = { 'X-Request-Id': 'site-logs' };
 
-        await logOps[method]({ page: 2, pageSize: 20, startTime: 1678060800000, endTime: 1678665599999 }, 'site/123', headers);
+        await logOps[method]({ page: 2, pageSize: 20, startTime: START, endTime: END }, 'site/123', headers);
 
+        expect(mockSite.resolveSiteId).toHaveBeenCalledWith('site/123');
         expect(mockRequest.get).toHaveBeenCalledExactlyOnceWith(
             `/openapi/v1/test-omadac/sites/site%2F123/logs/${route}`,
-            { page: 2, pageSize: 20, 'filters.timeStart': 1678060800000, 'filters.timeEnd': 1678665599999 },
+            { page: 2, pageSize: 20, 'filters.timeStart': START, 'filters.timeEnd': END },
             headers
         );
     });
@@ -58,16 +79,94 @@ describe('LogOperations', () => {
         ['listGlobalEvents', 'events'],
         ['listGlobalAlerts', 'alerts'],
     ] as const)('%s uses the documented global route and retains a zero start timestamp', async (method, route) => {
-        vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse());
+        vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse([{ id: 'g-1' }]));
         const headers = { 'X-Request-Id': 'global-logs' };
 
-        await logOps[method]({ page: 1, pageSize: 20, startTime: 0, endTime: 1678665599999, searchKey: 'device' }, headers);
+        const result = await logOps[method]({ page: 1, pageSize: 20, startTime: 0, endTime: END }, headers);
 
         expect(mockSite.resolveSiteId).not.toHaveBeenCalled();
         expect(mockRequest.get).toHaveBeenCalledExactlyOnceWith(
             `/openapi/v1/test-omadac/logs/${route}`,
-            { page: 1, pageSize: 20, 'filters.timeStart': 0, 'filters.timeEnd': 1678665599999, searchKey: 'device' },
+            { page: 1, pageSize: 20, 'filters.timeStart': 0, 'filters.timeEnd': END },
             headers
+        );
+        expect(result.data).toEqual([{ id: 'g-1' }]);
+    });
+
+    describe.each(eventAlertMethods)('%s window validation', (method) => {
+        it.each([
+            ['no bounds', {}],
+            ['start only', { startTime: START }],
+            ['end only', { endTime: END }],
+        ])('rejects %s before site resolution or dispatch', async (_label, window) => {
+            await expect(callEventAlert(method, { page: 1, pageSize: 10, ...window })).rejects.toThrow(
+                /Event and alert log queries requires both startTime and endTime/
+            );
+            expect(mockSite.resolveSiteId).not.toHaveBeenCalled();
+            expect(mockRequest.get).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['seconds bounds', { startTime: 1678060800, endTime: 1678665599 }, /looks like Unix seconds/],
+            ['a reversed window', { startTime: END, endTime: START }, /is after endTime/],
+            ['a fractional bound', { startTime: START + 0.5, endTime: END }, /non-negative integer/],
+            ['a negative bound', { startTime: -1, endTime: END }, /non-negative integer/],
+        ])('rejects %s before dispatch', async (_label, window, message) => {
+            await expect(callEventAlert(method, { page: 1, pageSize: 10, ...window })).rejects.toThrow(message);
+            expect(mockSite.resolveSiteId).not.toHaveBeenCalled();
+            expect(mockRequest.get).not.toHaveBeenCalled();
+        });
+
+        it('accepts equal bounds', async () => {
+            vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse());
+            await callEventAlert(method, { page: 1, pageSize: 10, startTime: START, endTime: START });
+            expect(mockRequest.get).toHaveBeenCalledWith(
+                expect.any(String),
+                { page: 1, pageSize: 10, 'filters.timeStart': START, 'filters.timeEnd': START },
+                undefined
+            );
+        });
+
+        it('never sends searchKey even when a caller passes one', async () => {
+            vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse());
+            await callEventAlert(method, { page: 1, pageSize: 10, startTime: START, endTime: END, searchKey: 'device' });
+            const [, params] = vi.mocked(mockRequest.get).mock.calls[0];
+            expect(params).not.toHaveProperty('searchKey');
+        });
+
+        it('forwards the module filter', async () => {
+            vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse());
+            await callEventAlert(method, { page: 1, pageSize: 10, startTime: START, endTime: END, module: 'Device' });
+            expect(mockRequest.get).toHaveBeenCalledWith(
+                expect.any(String),
+                { page: 1, pageSize: 10, 'filters.timeStart': START, 'filters.timeEnd': END, 'filters.module': 'Device' },
+                undefined
+            );
+        });
+
+        it('propagates controller errors', async () => {
+            vi.mocked(mockRequest.get).mockResolvedValue({ errorCode: -1, msg: 'boom' });
+            await expect(callEventAlert(method, { page: 1, pageSize: 10, startTime: START, endTime: END })).rejects.toThrow('boom');
+        });
+    });
+
+    it.each([true, false])('site and global alerts forward module and resolved=%s', async (resolved) => {
+        vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse());
+
+        await logOps.listSiteAlerts({ page: 1, pageSize: 10, startTime: START, endTime: END, module: 'Client', resolved }, 'site-123');
+        await logOps.listGlobalAlerts({ page: 1, pageSize: 10, startTime: START, endTime: END, module: 'System', resolved });
+
+        expect(mockRequest.get).toHaveBeenNthCalledWith(
+            1,
+            '/openapi/v1/test-omadac/sites/site-123/logs/alerts',
+            { page: 1, pageSize: 10, 'filters.timeStart': START, 'filters.timeEnd': END, 'filters.module': 'Client', 'filters.resolved': resolved },
+            undefined
+        );
+        expect(mockRequest.get).toHaveBeenNthCalledWith(
+            2,
+            '/openapi/v1/test-omadac/logs/alerts',
+            { page: 1, pageSize: 10, 'filters.timeStart': START, 'filters.timeEnd': END, 'filters.module': 'System', 'filters.resolved': resolved },
+            undefined
         );
     });
 
@@ -98,46 +197,6 @@ describe('LogOperations', () => {
         expect(mockRequest.get).not.toHaveBeenCalled();
     });
 
-    describe('listSiteEvents', () => {
-        it('should list site events', async () => {
-            const mockEvent = { id: 'event-1', type: 'info', message: 'Device connected' };
-            vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse([mockEvent]));
-
-            const result = await logOps.listSiteEvents({ page: 1, pageSize: 10 }, 'site-123');
-
-            expect(mockSite.resolveSiteId).toHaveBeenCalledWith('site-123');
-            expect(mockRequest.get).toHaveBeenCalledWith('/openapi/v1/test-omadac/sites/site-123/logs/events', { page: 1, pageSize: 10 }, undefined);
-            expect(result.data).toEqual([mockEvent]);
-        });
-
-        it('should include optional filters', async () => {
-            vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse());
-
-            await logOps.listSiteEvents({ page: 1, pageSize: 10, startTime: 1000000, endTime: 2000000, searchKey: 'device' }, 'site-123');
-
-            expect(mockRequest.get).toHaveBeenCalledWith(
-                expect.any(String),
-                expect.objectContaining({
-                    'filters.timeStart': 1000000,
-                    'filters.timeEnd': 2000000,
-                    searchKey: 'device',
-                }),
-                undefined
-            );
-        });
-    });
-
-    describe('listSiteAlerts', () => {
-        it('should list site alerts', async () => {
-            vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse([{ id: 'alert-1' }]));
-
-            const result = await logOps.listSiteAlerts({ page: 1, pageSize: 10 }, 'site-123');
-
-            expect(mockRequest.get).toHaveBeenCalledWith('/openapi/v1/test-omadac/sites/site-123/logs/alerts', { page: 1, pageSize: 10 }, undefined);
-            expect(result.data).toHaveLength(1);
-        });
-    });
-
     describe('listSiteAuditLogs', () => {
         it('should list site audit logs', async () => {
             vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse([{ id: 'audit-1', action: 'login' }]));
@@ -145,44 +204,6 @@ describe('LogOperations', () => {
             const result = await logOps.listSiteAuditLogs({ page: 1, pageSize: 10 }, 'site-123');
 
             expect(mockRequest.get).toHaveBeenCalledWith('/openapi/v1/test-omadac/sites/site-123/audit-logs', { page: 1, pageSize: 10 }, undefined);
-            expect(result.data).toHaveLength(1);
-        });
-    });
-
-    describe('listGlobalEvents', () => {
-        it('should list global events without a siteId', async () => {
-            vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse([{ id: 'global-event-1' }]));
-
-            const result = await logOps.listGlobalEvents({ page: 1, pageSize: 10 });
-
-            expect(mockRequest.get).toHaveBeenCalledWith('/openapi/v1/test-omadac/logs/events', { page: 1, pageSize: 10 }, undefined);
-            expect(result.data).toHaveLength(1);
-        });
-
-        it('should include optional filters for global events', async () => {
-            vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse());
-
-            await logOps.listGlobalEvents({ page: 1, pageSize: 10, startTime: 1000, endTime: 2000, searchKey: 'test' });
-
-            expect(mockRequest.get).toHaveBeenCalledWith(
-                expect.any(String),
-                expect.objectContaining({
-                    'filters.timeStart': 1000,
-                    'filters.timeEnd': 2000,
-                    searchKey: 'test',
-                }),
-                undefined
-            );
-        });
-    });
-
-    describe('listGlobalAlerts', () => {
-        it('should list global alerts', async () => {
-            vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse([{ id: 'global-alert-1' }]));
-
-            const result = await logOps.listGlobalAlerts({ page: 1, pageSize: 10 });
-
-            expect(mockRequest.get).toHaveBeenCalledWith('/openapi/v1/test-omadac/logs/alerts', { page: 1, pageSize: 10 }, undefined);
             expect(result.data).toHaveLength(1);
         });
     });
@@ -275,18 +296,6 @@ describe('LogOperations', () => {
             expect(mockRequest.get).toHaveBeenCalledWith(
                 '/openapi/v1/test-omadac/audit-logs',
                 { page: 1, pageSize: 20, 'filters.times': filterTimes, 'filters.result': 0, 'filters.auditTypes': 'Log' },
-                undefined
-            );
-        });
-    });
-
-    describe('listSiteAlerts - optional params', () => {
-        it('should pass optional startTime, endTime, searchKey', async () => {
-            vi.mocked(mockRequest.get).mockResolvedValue(makePaginatedResponse([{ id: 'alert-1' }]));
-            await logOps.listSiteAlerts({ page: 1, pageSize: 10, startTime: 1640000000000, endTime: 1640100000000, searchKey: 'test' }, 'site-123');
-            expect(mockRequest.get).toHaveBeenCalledWith(
-                '/openapi/v1/test-omadac/sites/site-123/logs/alerts',
-                { page: 1, pageSize: 10, 'filters.timeStart': 1640000000000, 'filters.timeEnd': 1640100000000, searchKey: 'test' },
                 undefined
             );
         });

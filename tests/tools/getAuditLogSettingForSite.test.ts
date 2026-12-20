@@ -75,6 +75,27 @@ describe('tools/getAuditLogSettingForSite', () => {
             expect(result).toEqual({ content: [] });
         });
 
+        it('exposes notification event type codes as logKey', async () => {
+            const mockData = {
+                webhookConfig: { webhookEnable: false },
+                auditLogNotifications: [
+                    { key: 'AUTHENTICATION', ...{ shortMsg: 'Authentication', webhook: false } },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            };
+            (mockClient.getAuditLogSettingForSite as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+            registerGetAuditLogSettingForSiteTool(mockServer, mockClient);
+            const result = (await toolHandler({}, { sessionId: 'test-session' })) as { structuredContent: unknown };
+            expect(result.structuredContent).toEqual({
+                webhookConfig: { webhookEnable: false },
+                auditLogNotifications: [
+                    { ...{ shortMsg: 'Authentication', webhook: false }, logKey: 'AUTHENTICATION' },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            });
+            expect(mockData.auditLogNotifications[0]).toHaveProperty('key', 'AUTHENTICATION');
+        });
+
         it('should handle errors', async () => {
             const error = new Error('API error');
             (mockClient.getAuditLogSettingForSite as ReturnType<typeof vi.fn>).mockRejectedValue(error);

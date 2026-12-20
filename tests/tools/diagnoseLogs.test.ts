@@ -79,6 +79,21 @@ describe('diagnoseLogs', () => {
         expect(result.limitation).toContain('current snapshots');
     });
 
+    it('exposes event and alert type codes as logKey in the sections', async () => {
+        const { client, tool } = setup();
+        client.listSiteEvents.mockResolvedValue({ data: [{ id: 'e1', key: 'OSG_DHCP_S', module: 'Device' }] as never[], totalRows: 1 });
+        client.listSiteAlerts.mockResolvedValue({ data: [{ id: 'a1', key: 'OSW_DET_LOOP', level: 'Warning' }] as never[], totalRows: 1 });
+        const result = await tool.invoke();
+        expect(result).toMatchObject({
+            sections: {
+                events: { status: 'ok', data: { data: [{ id: 'e1', logKey: 'OSG_DHCP_S', module: 'Device' }], totalRows: 1 } },
+                alerts: { status: 'ok', data: { data: [{ id: 'a1', logKey: 'OSW_DET_LOOP', level: 'Warning' }], totalRows: 1 } },
+            },
+        });
+        const events = (result.sections as { events: { data: { data: Record<string, unknown>[] } } }).events.data.data[0];
+        expect(events).not.toHaveProperty('key');
+    });
+
     it('separates failed access from zero events', async () => {
         const { client, tool } = setup();
         client.listSiteEvents.mockRejectedValue(new Error('denied'));

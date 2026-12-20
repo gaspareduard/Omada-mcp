@@ -50,6 +50,35 @@ describe('tools/getLogSettingForGlobalV2', () => {
             });
         });
 
+        it('exposes notification event type codes as logKey', async () => {
+            const mockData = {
+                webhookConfig: { webhookEnable: false },
+                alertNotifications: [
+                    { key: 'PRIMARY_SECOND_SWITCHING', ...{ shortMsg: 'Primary-Second Switching', enable: true, email: true, webhook: true } },
+                    { key: 'not-a-code', webhook: false },
+                ],
+                eventNotifications: [
+                    { key: 'PRIMARY_SECOND_SWITCHING', ...{ shortMsg: 'Primary-Second Switching', enable: true, email: true, webhook: true } },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            };
+            (mockClient.getLogSettingForGlobalV2 as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+            registerGetLogSettingForGlobalV2Tool(mockServer, mockClient);
+            const result = (await toolHandler({}, { sessionId: 'test-session' })) as { structuredContent: unknown };
+            expect(result.structuredContent).toEqual({
+                webhookConfig: { webhookEnable: false },
+                alertNotifications: [
+                    { ...{ shortMsg: 'Primary-Second Switching', enable: true, email: true, webhook: true }, logKey: 'PRIMARY_SECOND_SWITCHING' },
+                    { key: 'not-a-code', webhook: false },
+                ],
+                eventNotifications: [
+                    { ...{ shortMsg: 'Primary-Second Switching', enable: true, email: true, webhook: true }, logKey: 'PRIMARY_SECOND_SWITCHING' },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            });
+            expect(mockData.alertNotifications[0]).toHaveProperty('key', 'PRIMARY_SECOND_SWITCHING');
+        });
+
         it('should handle errors', async () => {
             const error = new Error('API error');
             (mockClient.getLogSettingForGlobalV2 as ReturnType<typeof vi.fn>).mockRejectedValue(error);

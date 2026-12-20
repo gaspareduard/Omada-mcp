@@ -1,4 +1,5 @@
 import type { CustomHeaders, OmadaApiResponse, PaginatedResult } from '../types/index.js';
+import { assertMillisecondWindow } from '../utils/time-window.js';
 
 import type { RequestHandler } from './request.js';
 import type { SiteOperations } from './site.js';
@@ -10,6 +11,28 @@ export interface LogQueryOptions {
     startTime?: number;
     endTime?: number;
     searchKey?: string;
+}
+
+/** Event/alert module filter values for site logs (case-sensitive). */
+export type SiteLogModule = 'System' | 'Device' | 'Client';
+/** Event/alert module filter values for global logs (case-sensitive). */
+export type GlobalLogModule = 'System' | 'Device';
+
+/**
+ * Query for event logs. The controller requires both bounds (Unix milliseconds,
+ * inclusive) and has no keyword filter.
+ */
+export interface EventLogQueryOptions<M extends string = SiteLogModule | GlobalLogModule> {
+    page: number;
+    pageSize: number;
+    startTime: number;
+    endTime: number;
+    module?: M;
+}
+
+/** Query for alert logs: event-log filters plus the optional resolved state. */
+export interface AlertLogQueryOptions<M extends string = SiteLogModule | GlobalLogModule> extends EventLogQueryOptions<M> {
+    resolved?: boolean;
 }
 
 /**
@@ -24,28 +47,40 @@ export class LogOperations {
     ) {}
 
     /**
-     * List site event logs.
-     * OperationId: getEventLogsForSite
+     * Build query parameters shared by the event and alert log reads. Validates the
+     * window before any site resolution or request: the controller answers a missing
+     * bound with HTTP 400 and a seconds value with a silently empty page. The Open API
+     * has no keyword filter, so searchKey is never sent.
      */
-    public async listSiteEvents(options: LogQueryOptions, siteId?: string, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
-        const resolvedSiteId = await this.site.resolveSiteId(siteId);
-        const path = this.buildPath(`/sites/${encodeURIComponent(resolvedSiteId)}/logs/events`);
-
+    private buildEventAlertParams(options: AlertLogQueryOptions<string>): Record<string, unknown> {
+        assertMillisecondWindow(options, 'Event and alert log queries');
         const params: Record<string, unknown> = {
             page: options.page,
             pageSize: options.pageSize,
+            'filters.timeStart': options.startTime,
+            'filters.timeEnd': options.endTime,
         };
+        if (options.module !== undefined) {
+            params['filters.module'] = options.module;
+        }
+        if (options.resolved !== undefined) {
+            params['filters.resolved'] = options.resolved;
+        }
+        return params;
+    }
 
-        if (options.startTime !== undefined) {
-            params['filters.timeStart'] = options.startTime;
-        }
-        if (options.endTime !== undefined) {
-            params['filters.timeEnd'] = options.endTime;
-        }
-        if (options.searchKey) {
-            params.searchKey = options.searchKey;
-        }
-
+    /**
+     * List site event logs.
+     * OperationId: getEventLogsForSite
+     */
+    public async listSiteEvents(
+        options: EventLogQueryOptions<SiteLogModule>,
+        siteId?: string,
+        customHeaders?: CustomHeaders
+    ): Promise<PaginatedResult<unknown>> {
+        const params = this.buildEventAlertParams(options);
+        const resolvedSiteId = await this.site.resolveSiteId(siteId);
+        const path = this.buildPath(`/sites/${encodeURIComponent(resolvedSiteId)}/logs/events`);
         const response = await this.request.get<OmadaApiResponse<PaginatedResult<unknown>>>(path, params, customHeaders);
         return this.request.ensureSuccess(response);
     }
@@ -54,25 +89,14 @@ export class LogOperations {
      * List site alert logs.
      * OperationId: getAlertLogsForSite
      */
-    public async listSiteAlerts(options: LogQueryOptions, siteId?: string, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
+    public async listSiteAlerts(
+        options: AlertLogQueryOptions<SiteLogModule>,
+        siteId?: string,
+        customHeaders?: CustomHeaders
+    ): Promise<PaginatedResult<unknown>> {
+        const params = this.buildEventAlertParams(options);
         const resolvedSiteId = await this.site.resolveSiteId(siteId);
         const path = this.buildPath(`/sites/${encodeURIComponent(resolvedSiteId)}/logs/alerts`);
-
-        const params: Record<string, unknown> = {
-            page: options.page,
-            pageSize: options.pageSize,
-        };
-
-        if (options.startTime !== undefined) {
-            params['filters.timeStart'] = options.startTime;
-        }
-        if (options.endTime !== undefined) {
-            params['filters.timeEnd'] = options.endTime;
-        }
-        if (options.searchKey) {
-            params.searchKey = options.searchKey;
-        }
-
         const response = await this.request.get<OmadaApiResponse<PaginatedResult<unknown>>>(path, params, customHeaders);
         return this.request.ensureSuccess(response);
     }
@@ -109,24 +133,9 @@ export class LogOperations {
      * List global event logs (all sites).
      * OperationId: getEventLogsForGlobal
      */
-    public async listGlobalEvents(options: LogQueryOptions, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
+    public async listGlobalEvents(options: EventLogQueryOptions<GlobalLogModule>, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
+        const params = this.buildEventAlertParams(options);
         const path = this.buildPath('/logs/events');
-
-        const params: Record<string, unknown> = {
-            page: options.page,
-            pageSize: options.pageSize,
-        };
-
-        if (options.startTime !== undefined) {
-            params['filters.timeStart'] = options.startTime;
-        }
-        if (options.endTime !== undefined) {
-            params['filters.timeEnd'] = options.endTime;
-        }
-        if (options.searchKey) {
-            params.searchKey = options.searchKey;
-        }
-
         const response = await this.request.get<OmadaApiResponse<PaginatedResult<unknown>>>(path, params, customHeaders);
         return this.request.ensureSuccess(response);
     }
@@ -135,24 +144,9 @@ export class LogOperations {
      * List global alert logs (all sites).
      * OperationId: getAlertLogsForGlobal
      */
-    public async listGlobalAlerts(options: LogQueryOptions, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
+    public async listGlobalAlerts(options: AlertLogQueryOptions<GlobalLogModule>, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
+        const params = this.buildEventAlertParams(options);
         const path = this.buildPath('/logs/alerts');
-
-        const params: Record<string, unknown> = {
-            page: options.page,
-            pageSize: options.pageSize,
-        };
-
-        if (options.startTime !== undefined) {
-            params['filters.timeStart'] = options.startTime;
-        }
-        if (options.endTime !== undefined) {
-            params['filters.timeEnd'] = options.endTime;
-        }
-        if (options.searchKey) {
-            params.searchKey = options.searchKey;
-        }
-
         const response = await this.request.get<OmadaApiResponse<PaginatedResult<unknown>>>(path, params, customHeaders);
         return this.request.ensureSuccess(response);
     }

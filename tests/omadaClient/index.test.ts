@@ -158,4 +158,17 @@ describe('OmadaClient aggregator', () => {
         expect(networkModule.instance.getPortForwardingStatus).toHaveBeenCalledWith('user', undefined, 1, 10, undefined);
         expect(requestModule.instance.request).toHaveBeenCalledWith({ url: '/path' }, true, undefined);
     });
+
+    it('delegates the deprecated getWanUsageStats alias to the dashboard traffic-activities operation', async () => {
+        const { OmadaClient } = await import('../../src/omadaClient/index.js');
+        const { MonitorOperations } = await import('../../src/omadaClient/monitor.js');
+        const spy = vi.spyOn(MonitorOperations.prototype, 'getDashboardTrafficActivities').mockResolvedValue({ data: [] });
+        const client = new OmadaClient(baseConfig);
+        const headers = { 'X-Request-Id': 'wan' };
+
+        await expect(client.getWanUsageStats('s1', headers, { start: 1682000000, end: 1682003600 })).resolves.toEqual({ data: [] });
+
+        expect(spy).toHaveBeenCalledWith('s1', headers, { start: 1682000000, end: 1682003600 });
+        spy.mockRestore();
+    });
 });

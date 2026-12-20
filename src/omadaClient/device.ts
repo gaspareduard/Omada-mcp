@@ -5,6 +5,9 @@ import type { CustomHeaders, GetDeviceStatsOptions, OmadaApiResponse, OmadaDevic
 import type { RequestHandler } from './request.js';
 import type { SiteOperations } from './site.js';
 
+/** Firmware release channel for the upgrade overview pool: 0 stable, 1 release candidate, 2 beta. */
+export type FirmwareChannel = 0 | 1 | 2;
+
 /** Writable fields from 03-device.json: ApRadioSetting. GET-only fields must never be replayed. */
 export const apRadioSettingSchema = z
     .object({
@@ -1011,9 +1014,22 @@ export class DeviceOperations {
         return this.request.ensureSuccess(response);
     }
 
-    public async listUpgradeOverviewFirmwares(page: number, pageSize: number, customHeaders?: CustomHeaders): Promise<unknown> {
+    /**
+     * List the firmware pool shown in the upgrade overview.
+     * OperationId: getGridFirmwarePoolList (03-device.json)
+     *
+     * channel, page and pageSize are all required by the controller (HTTP 400 when missing).
+     *
+     * @param channel - Firmware release channel: 0 stable (default), 1 release candidate, 2 beta.
+     */
+    public async listUpgradeOverviewFirmwares(
+        page: number,
+        pageSize: number,
+        channel: FirmwareChannel = 0,
+        customHeaders?: CustomHeaders
+    ): Promise<unknown> {
         const path = this.buildPath('/upgrade/overview/firmwares');
-        const response = await this.request.get<OmadaApiResponse<unknown>>(path, { page, pageSize }, customHeaders);
+        const response = await this.request.get<OmadaApiResponse<unknown>>(path, { channel, page, pageSize }, customHeaders);
         return this.request.ensureSuccess(response);
     }
 

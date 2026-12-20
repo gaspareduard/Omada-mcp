@@ -26,6 +26,35 @@ export class OmadaApiError extends Error {
     }
 }
 
+/**
+ * The controller rejected the HTTP request itself (for example, Tomcat's HTML 400 page for a
+ * missing or malformed required query parameter) without an Omada JSON envelope. Deliberately
+ * not an OmadaApiError: a write that fails this way is still reported as outcome-unknown.
+ * The message carries only the method and a redacted path, never the body, headers or query.
+ */
+export class OmadaHttpError extends Error {
+    constructor(
+        public readonly status: number,
+        public readonly method: string,
+        public readonly path: string,
+        message: string
+    ) {
+        super(message);
+        this.name = 'OmadaHttpError';
+    }
+}
+
+/**
+ * Reduce a request URL to a path that is safe to show: drop any scheme/host, the query string
+ * and fragment, and the `/openapi/vN/<omadacId>` prefix (the controller ID is treated as a secret).
+ */
+export function redactRequestPath(url: string): string {
+    const withoutQuery = url.split(/[?#]/, 1)[0] ?? '';
+    const withoutOrigin = withoutQuery.replace(/^[a-z][a-z\d+.-]*:\/\/[^/]*/i, '');
+    const withoutController = withoutOrigin.replace(/^\/openapi\/v\d+\/[^/]+(?=\/|$)/i, '');
+    return withoutController || '/';
+}
+
 export interface RequestHandlerOptions {
     minRequestIntervalMs?: number;
     maxReadRetries?: number;
@@ -178,6 +207,8 @@ export class RequestHandler {
                 logger.error('Omada request failed', {
                     method,
                     url,
+                    status: axios.isAxiosError(error) ? error.response?.status : undefined,
+                    contentType: axios.isAxiosError(error) ? this.contentType(error.response?.headers) : undefined,
                     message: error instanceof Error ? error.message : String(error),
                 });
 
@@ -192,7 +223,7 @@ export class RequestHandler {
                 }
 
                 if (!retry || !axios.isAxiosError(error)) {
-                    throw error;
+                    throw this.mapHttpError(error, method, url);
                 }
 
                 const status = error.response?.status;
@@ -217,9 +248,43 @@ export class RequestHandler {
                     }
                 }
 
-                throw error;
+                throw this.mapHttpError(error, method, url);
             }
         }
+    }
+
+    /**
+     * Replace an axios HTTP 400 whose body is not a JSON object (the controller's HTML error
+     * page) with an actionable OmadaHttpError. Omada envelopes and other statuses are returned
+     * unchanged. The AxiosError is not attached as cause: its config holds the Authorization header.
+     */
+    private mapHttpError(error: unknown, method: string, url: string): unknown {
+        if (!axios.isAxiosError(error) || error.response?.status !== 400) {
+            return error;
+        }
+        const data: unknown = error.response.data;
+        if (data !== null && typeof data === 'object') {
+            return error;
+        }
+        const path = redactRequestPath(url);
+        const hint = ['GET', 'HEAD', 'OPTIONS', 'DELETE'].includes(method)
+            ? 'A required query parameter may be missing or malformed.'
+            : 'A required query parameter or request body field may be missing or malformed.';
+        return new OmadaHttpError(
+            400,
+            method,
+            path,
+            `Controller rejected the request parameters (HTTP 400, non-JSON response) for ${method} ${path}. ${hint}`
+        );
+    }
+
+    private contentType(headers: unknown): string | undefined {
+        if (!headers || typeof headers !== 'object') {
+            return undefined;
+        }
+        const record = headers as Record<string, unknown>;
+        const value = record['content-type'] ?? record['Content-Type'];
+        return typeof value === 'string' ? value : undefined;
     }
 
     /**

@@ -50,6 +50,27 @@ describe('tools/getLogSettingForGlobal', () => {
             });
         });
 
+        it('exposes notification event type codes as logKey', async () => {
+            const mockData = {
+                webhookConfig: { webhookEnable: false },
+                logNotifications: [
+                    { key: 'NODE_DISCONNECT', ...{ shortMsg: 'Node was disconnected', alert: true, event: false, email: true, webhook: true } },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            };
+            (mockClient.getLogSettingForGlobal as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+            registerGetLogSettingForGlobalTool(mockServer, mockClient);
+            const result = (await toolHandler({}, { sessionId: 'test-session' })) as { structuredContent: unknown };
+            expect(result.structuredContent).toEqual({
+                webhookConfig: { webhookEnable: false },
+                logNotifications: [
+                    { ...{ shortMsg: 'Node was disconnected', alert: true, event: false, email: true, webhook: true }, logKey: 'NODE_DISCONNECT' },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            });
+            expect(mockData.logNotifications[0]).toHaveProperty('key', 'NODE_DISCONNECT');
+        });
+
         it('should handle errors', async () => {
             const error = new Error('API error');
             (mockClient.getLogSettingForGlobal as ReturnType<typeof vi.fn>).mockRejectedValue(error);

@@ -799,12 +799,37 @@ describe('omadaClient/client', () => {
 
             const result = await clientOps.getPastClientNum(1700000000, 1700086400, 'test-site');
 
+            // The controller reads these bounds as milliseconds despite the spec (verified on 6.3.0.111).
             expect(mockRequest.get).toHaveBeenCalledWith(
                 '/api/sites/test-site/dashboard/past-client-num',
-                { start: 1700000000, end: 1700086400 },
+                { start: 1700000000000, end: 1700086400000 },
                 undefined
             );
             expect(result).toEqual(mockData);
+        });
+
+        it('converts a zero start and forwards custom headers', async () => {
+            (mockRequest.get as ReturnType<typeof vi.fn>).mockResolvedValue({ errorCode: 0, result: [] });
+            const headers = { 'X-Request-Id': 'past' };
+
+            await clientOps.getPastClientNum(0, 1700000000, undefined, headers);
+
+            expect(mockSite.resolveSiteId).toHaveBeenCalledWith(undefined);
+            expect(mockRequest.get).toHaveBeenCalledWith(
+                '/api/sites/default-site/dashboard/past-client-num',
+                { start: 0, end: 1700000000000 },
+                headers
+            );
+        });
+
+        it.each([
+            [1700000000000, 1700086400000, 'start 1700000000000 looks like Unix milliseconds; pass seconds, e.g. 1700000000.'],
+            [1700086400, 1700000000, 'start (1700086400) is after end (1700000000); swap the bounds.'],
+            [-5, 1700000000, 'start must be a non-negative integer Unix timestamp in seconds.'],
+        ])('rejects start=%s end=%s before resolving the site', async (start, end, message) => {
+            await expect(clientOps.getPastClientNum(start, end, 'test-site')).rejects.toThrow(message);
+            expect(mockSite.resolveSiteId).not.toHaveBeenCalled();
+            expect(mockRequest.get).not.toHaveBeenCalled();
         });
     });
 });

@@ -350,7 +350,7 @@ Every write previews by default (`dryRun` omitted or `true`), validates its payl
 | `getUpgradeOverviewCritical` | Get the number of devices/models with critical firmware upgrades available. |
 | `getUpgradeOverviewTryBeta` | Get the current status of the try-beta firmware upgrade switch. |
 | `listUpgradeFirmwares` | List available firmware packages for upgrade (paginated). |
-| `listUpgradeOverviewFirmwares` | List firmware overview for upgradeable devices (paginated). |
+| `listUpgradeOverviewFirmwares` | Lists the latest firmware per device model in the upgrade overview (paginated). Optional `channel`: 0 stable (default), 1 RC, 2 beta. |
 | `listSitesStacks` | List switch stacks in a site (paginated). |
 | `getSitesDeviceWhiteList` | Get the device adoption whitelist for a site (paginated). |
 | `listSitesSettingIotDevices` | List devices in a site that support Bluetooth advertising (iBeacon) (paginated). |
@@ -378,7 +378,7 @@ Every write previews by default (`dryRun` omitted or `true`), validates its payl
 | `getWanIspProfile` | Gets ISP scan profile result for a WAN port. Requires `portUuid`. |
 | `getWanQosConfig` | Gets QoS configuration for gateway WAN ports. |
 | `getWanHealthDetail` | Deprecated alias. Gets WAN health details for a specific gateway. Requires `gatewayMac`. |
-| `getWanUsageStats` | [DEPRECATED] Use `getDashboardTrafficActivities` instead. Gets WAN traffic usage statistics for the site. |
+| `getWanUsageStats` | [DEPRECATED] Use `getDashboardTrafficActivities` instead. Same endpoint. Gets WAN traffic usage statistics for the site. Optional `start`/`end` in Unix seconds (both or neither); defaults to the last hour. |
 | `getWanNatConfig` | Gets one-to-one NAT rules (paginated). |
 | `getPortForwardingStatus` | Gets port forwarding status and rules. Required: `type` (`user` or `upnp`). Optional: `page` (default 1), `pageSize` (default 50). |
 | `getLanNetworkList` | [DEPRECATED] Use `getLanNetworkListV2` instead. This tool aggregates all pages; getLanNetworkListV2 is explicitly paginated. |
@@ -392,7 +392,7 @@ Every write previews by default (`dryRun` omitted or `true`), validates its payl
 | `getWlanGroupList` | Gets the list of WLAN groups configured in a site. |
 | `getSsidList` | Gets the list of SSIDs in a WLAN group. |
 | `getSsidDetail` | Gets detailed information for a specific SSID. Required: `wlanId` and `ssidId`. |
-| `listAllSsids` | Lists wireless SSIDs across all WLAN groups. |
+| `listAllSsids` | Lists wireless SSIDs grouped by WLAN group. Optional `type`: 1 AP, 2 wireless router, 3 both (default). |
 | `getFirewallSetting` | Gets the site-global firewall settings returned by the official Omada firewall endpoint. |
 | `setFirewallSetting` | Updates site firewall settings with dry-run preview using the official Omada Open API firewall endpoint. |
 | `setAclConfigTypeSetting` | Updates the gateway ACL mode (`through profiles` or `custom`) with dry-run preview. |
@@ -477,7 +477,7 @@ Every write previews by default (`dryRun` omitted or `true`), validates its payl
 | `getMacFilterDetail` | Get MAC filter general setting. Alias for `getMacFilteringGeneralSetting`. |
 | `getQosPolicy` | Get QoS policy configuration for a site. |
 | `getTrafficPriority` | Get traffic priority rules for a site. |
-| `getTrafficStats` | [DEPRECATED] Use `getDashboardTrafficActivities` instead. Get WAN usage statistics. Alias for `getWanUsageStats`. |
+| `getTrafficStats` | [DEPRECATED] Use `getDashboardTrafficActivities` instead. Get WAN usage statistics. Alias for `getWanUsageStats`. Optional `start`/`end` in Unix seconds (both or neither); defaults to the last hour. |
 | `getQosPolicyRule` | [DEPRECATED] Alias for `getQosPolicy`. |
 | `getQosMarkingRule` | [DEPRECATED] Alias for `getQosPolicy`. |
 | `getDscpConfig` | [DEPRECATED] Alias for `getQosPolicy`. |
@@ -485,13 +485,13 @@ Every write previews by default (`dryRun` omitted or `true`), validates its payl
 
 | Tool                          | Description                                                                              |
 | ----------------------------- | ---------------------------------------------------------------------------------------- |
-| `getGlobalSecuritySetting` | [DEPRECATED] Use `getThreatList` instead. Get global security/threat management list. Alias for `getThreatList`. |
+| `getGlobalSecuritySetting` | [DEPRECATED] Use `getThreatList` instead. Get global security/threat management list. Alias for `getThreatList`. `startTime`/`endTime` are Unix seconds. |
 ### Security & Threat Management
 
 | Tool            | Description                                               |
 | --------------- | --------------------------------------------------------- |
 | `getThreatList` | Gets global threat management list with filtering.        |
-| `getTopThreats` | Gets top threats from the global threat management view.  |
+| `getTopThreats` | Gets top threats across all sites as `{ geo, classification }`. Optional `startTime`/`endTime` in Unix seconds; defaults to the last 24 h. |
 
 ### Composite Troubleshooting Tools
 
@@ -508,18 +508,18 @@ Single-call tools that internally aggregate multiple Omada API calls in parallel
 
 | Tool                             | Description                                                     |
 | -------------------------------- | --------------------------------------------------------------- |
-| `getDashboardWifiSummary` | Gets WiFi summary from the site dashboard. |
-| `getDashboardSwitchSummary` | Gets switch summary from the site dashboard. |
-| `getDashboardTrafficActivities` | Gets traffic activity data from the site dashboard. |
+| `getDashboardWifiSummary` | Gets WiFi summary from the site dashboard. Optional `start`/`end` in Unix seconds (both or neither); defaults to the last hour. |
+| `getDashboardSwitchSummary` | Gets switch summary from the site dashboard. Optional `start`/`end` in Unix seconds (both or neither); defaults to the last hour. |
+| `getDashboardTrafficActivities` | Gets traffic activity data from the site dashboard. Optional `start`/`end` in Unix seconds (both or neither); defaults to the last hour. |
 | `getDashboardPoEUsage` | Gets PoE usage data from the site dashboard. |
-| `getDashboardTopCpuUsage` | Gets top CPU usage data from the site dashboard. |
-| `getDashboardTopMemoryUsage` | Gets top memory usage data from the site dashboard. |
-| `getDashboardMostActiveSwitches` | Gets most active switches from the site dashboard.              |
-| `getDashboardMostActiveEaps` | Gets most active access points from the site dashboard. |
+| `getDashboardTopCpuUsage` | Gets top CPU usage data from the site dashboard. Optional `start`/`end` in Unix seconds (both or neither); defaults to the last hour. |
+| `getDashboardTopMemoryUsage` | Gets top memory usage data from the site dashboard. Optional `start`/`end` in Unix seconds (both or neither); defaults to the last hour. |
+| `getDashboardMostActiveSwitches` | Gets most active switches from the site dashboard. Optional `start`/`end` in Unix seconds (both or neither); defaults to the last hour. |
+| `getDashboardMostActiveEaps` | Gets most active access points from the site dashboard. Optional `start`/`end` in Unix seconds (both or neither); defaults to the last hour. |
 | `getDashboardOverview` | Get the site overview: device counts, client counts, connectivity graph, and overall health status. |
-| `getTrafficDistribution` | Gets traffic distribution by protocol/app type over a time range. Requires `start` and `end` timestamps (seconds). |
-| `getRetryAndDroppedRate` | Gets wireless retry rate and dropped packet rate over a time range. Requires `start` and `end` timestamps (seconds). |
-| `getIspLoad` | Gets per-WAN ISP link load over a time range. Requires `start` and `end` timestamps (seconds). |
+| `getTrafficDistribution` | Gets traffic distribution by protocol/app type over a time range. Requires `start` and `end` timestamps (seconds); millisecond values and reversed windows are rejected. |
+| `getRetryAndDroppedRate` | Gets wireless retry rate and dropped packet rate over a time range. Requires `start` and `end` timestamps (seconds); millisecond values and reversed windows are rejected. |
+| `getIspLoad` | Gets per-WAN ISP link load over a time range. Requires `start` and `end` timestamps (seconds); millisecond values and reversed windows are rejected. |
 | `getChannels` | Gets channel distribution and utilization across all APs. |
 | `getInterference` | Gets top RF interference sources detected by APs. |
 | `getGridDashboardTunnelStats` | Gets VPN tunnel statistics. Required: `type` (integer: `0` = Server, `1` = Client). |
@@ -530,7 +530,7 @@ Single-call tools that internally aggregate multiple Omada API calls in parallel
 
 | Tool                       | Description                                                        |
 | -------------------------- | ------------------------------------------------------------------ |
-| `listSiteThreatManagement` | Lists site-level threat management events.                         |
+| `listSiteThreatManagement` | Lists site-level IPS threat events (one page). Optional `startTime`/`endTime` in Unix seconds (default last 24 h); `archived`, `severity`, `sortTime` and `searchKey` filters. |
 | `getWids` | Gets WIDS (Wireless Intrusion Detection) information for a site. |
 | `getRogueAps` | Gets rogue access points detected in a site. |
 | `getVpnTunnelStats` | Gets VPN tunnel statistics for a site. |
@@ -569,11 +569,11 @@ Single-call tools that internally aggregate multiple Omada API calls in parallel
 
 | Tool                | Description                                                  |
 | ------------------- | ------------------------------------------------------------ |
-| `listSiteEvents` | Lists site event logs. |
-| `listSiteAlerts` | Lists site alert logs. |
+| `listSiteEvents` | Lists site event logs. Newest first; last 24 h unless `windowHours` or both millisecond `startTime`/`endTime` are given. Returns the applied `window`; records carry `logKey`. Optional `module` (`System`/`Device`/`Client`). |
+| `listSiteAlerts` | Lists site alert logs. Newest first; last 24 h unless `windowHours` or both millisecond `startTime`/`endTime` are given. Returns the applied `window`; records carry `logKey`. Optional `module` (`System`/`Device`/`Client`) and `resolved`. |
 | `listSiteAuditLogs` | Lists site audit logs.                                       |
-| `listGlobalEvents` | Lists global event logs across all sites. |
-| `listGlobalAlerts` | Lists global alert logs across all sites. |
+| `listGlobalEvents` | Lists global event logs across all sites. Newest first; last 24 h unless `windowHours` or both millisecond `startTime`/`endTime` are given. Returns the applied `window`; records carry `logKey`. Optional `module` (`System`/`Device`). |
+| `listGlobalAlerts` | Lists global alert logs across all sites. Newest first; last 24 h unless `windowHours` or both millisecond `startTime`/`endTime` are given. Returns the applied `window`; records carry `logKey`. Optional `module` (`System`/`Device`) and `resolved`. |
 ### Controller
 
 | Tool                          | Description                                                                              |
@@ -832,7 +832,7 @@ Single-call tools that internally aggregate multiple Omada API calls in parallel
 | `getWanPortsConfig` | Get WAN port settings for the site gateway. | `getWanPortsConfig` |
 | `getWids` | Get Wireless Intrusion Detection System (WIDS) information for a si.... | `getWids` |
 | `getWlanGroupList` | Get the list of WLAN groups configured in a site. | `getWlanGroupList` |
-| `listAllSsids` | List all wireless SSIDs across all WLAN groups in a site: SSID name.... | `listAllSsids` |
+| `listAllSsids` | List wireless SSIDs grouped by WLAN group; `type` selects APs, wireless routers or both. | `listAllSsids` |
 | `listClients` | List all network clients (wired and wireless) connected to a site. | `listClients` |
 | `listClientsActivity` | Get client activity statistics over time from the dashboard. | `listClientsActivity` |
 | `listDevices` | List all provisioned (adopted) network devices in a site: gateways,.... | `listDevices` |
@@ -902,7 +902,7 @@ Single-call tools that internally aggregate multiple Omada API calls in parallel
 | `getOswAclList` | Get the switch ACL list (paginated). | `getOswAclList` |
 | `getOuiProfileList` | Get the OUI-based device profile list (paginated). | `getOuiProfileList` |
 | `getPPSKProfiles` | List Private PSK (PPSK) profiles for the site by type. | `getPPSKProfiles` |
-| `getPastClientNum` | Get historical client count trend over a time range. | `getPastClientNum` |
+| `getPastClientNum` | Get historical client count trend over a time range (`start`/`end` in Unix seconds). | `getPastClientNum` |
 | `getRadioFrequencyPlanningConfig` | Get the RF planning configuration for the site, including frequency.... | `getRadioFrequencyPlanningConfig` |
 | `getRadioFrequencyPlanningResult` | Get the RF planning result for the site. | `getRadioFrequencyPlanningResult` |
 | `getRadiusServer` | Get the global RADIUS server configuration for the controller. | `getRadiusServer` |
@@ -916,7 +916,7 @@ Single-call tools that internally aggregate multiple Omada API calls in parallel
 | `getSsidsBySite` | Get a flat SSID list filtered by device type. | `getSsidsBySite` |
 | `getSslVpnServerSetting` | Get the SSL VPN server configuration, including port, protocol, and.... | `getSslVpnServerSetting` |
 | `getSwitchDot1xSetting` | Get the 802.1X switch port authentication setting. | `—` |
-| `getThreatCount` | Get the global threat count grouped by severity level (critical, hi.... | `getThreatSeverity` |
+| `getThreatCount` | Get the global threat count per severity (critical, major, moderate, minor, low). | `getThreatSeverity` |
 | `getThreatDetail` | Get detailed information about a specific IPS threat event by its ID. | `getThreatDetail` |
 | `getUiInterface` | Get the UI interface settings for the controller, including timeout.... | `getUiInterface` |
 | `getUrlFilterGeneral` | Get the URL filter global setting, including whether URL filtering .... | `getUrlFilterGeneral` |
@@ -933,11 +933,11 @@ Single-call tools that internally aggregate multiple Omada API calls in parallel
 | `listWireguardPeers` | List WireGuard peers (paginated). | `listWireguardPeers` |
 | `getSwitchStackDetail` | Retrieve detailed configuration and status for a switch stack. | `getSwitchStackDetail` |
 | `getThreatList` | Get global threat management list with filtering and pagination. | `getThreatList` |
-| `getTopThreats` | Get the top threats from the global threat management view. | `getTopThreats` |
+| `getTopThreats` | Get top threats across all sites as `{ geo, classification }` (default last 24 h). | `getTopThreats` |
 | `listClientsActivity` | List client activity statistics over time (paginated). | `listClientsActivity` |
 | `listClientsPastConnections` | List past connection history for clients. | `listClientsPastConnections` |
 | `listSiteAuditLogs` | List site audit logs (paginated). | `listSiteAuditLogs` |
-| `listSiteThreatManagement` | List site-level threat management events (paginated). | `listSiteThreatManagement` |
+| `listSiteThreatManagement` | List site-level IPS threat events in a seconds window (default last 24 h). | `listSiteThreatManagement` |
 | `getGatewayQosClassRules` | Get gateway QoS class rules (paginated). | `getGatewayQosClassRules` |
 | `getBandwidthCtrlDetail` | Get bandwidth control details for a site. | `getBandwidthCtrlDetail` |
 | `getAppControlRules` | Get application control rules (paginated). | `getAppControlRules` |

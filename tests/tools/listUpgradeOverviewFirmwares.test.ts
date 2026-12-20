@@ -3,84 +3,60 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OmadaClient } from '../../src/omadaClient/index.js';
 import { registerListUpgradeOverviewFirmwaresTool } from '../../src/tools/listUpgradeOverviewFirmwares.js';
 import * as loggerModule from '../../src/utils/logger.js';
+import { toolHarness } from '../helpers/toolHarness.js';
 
 describe('tools/listUpgradeOverviewFirmwares', () => {
-    let mockServer: McpServer;
-    let mockClient: OmadaClient;
-    let toolHandler: (args: unknown, extra: { sessionId?: string }) => Promise<unknown>;
-
     beforeEach(() => {
-        mockServer = {
-            registerTool: vi.fn((name, schema, handler) => {
-                toolHandler = handler;
-            }),
-        } as unknown as McpServer;
-
-        mockClient = {
-            listUpgradeOverviewFirmwares: vi.fn(),
-        } as unknown as OmadaClient;
-
-        vi.spyOn(loggerModule.logger, 'info').mockImplementation(() => {
-            // Mock implementation
-        });
-        vi.spyOn(loggerModule.logger, 'error').mockImplementation(() => {
-            // Mock implementation
-        });
+        vi.spyOn(loggerModule.logger, 'info').mockImplementation(() => undefined);
+        vi.spyOn(loggerModule.logger, 'error').mockImplementation(() => undefined);
     });
 
     afterEach(() => {
         vi.restoreAllMocks();
     });
 
-    describe('registerListUpgradeOverviewFirmwaresTool', () => {
-        it('should register with correct name', () => {
-            registerListUpgradeOverviewFirmwaresTool(mockServer, mockClient);
+    function setup(result: unknown = { data: [{ latestVersion: '1.4' }], totalRows: 1 }) {
+        const client = { listUpgradeOverviewFirmwares: vi.fn(async () => result) };
+        return { client, tool: toolHarness(registerListUpgradeOverviewFirmwaresTool, client) };
+    }
 
-            expect(mockServer.registerTool).toHaveBeenCalledWith('listUpgradeOverviewFirmwares', expect.any(Object), expect.any(Function));
-        });
+    it('registers with the correct name', () => {
+        const registerTool = vi.fn();
+        registerListUpgradeOverviewFirmwaresTool({ registerTool } as unknown as McpServer, {} as OmadaClient);
+        expect(registerTool).toHaveBeenCalledWith('listUpgradeOverviewFirmwares', expect.any(Object), expect.any(Function));
+    });
 
-        it('should return tool result on success', async () => {
-            const mockData = { data: [{ model: 'EAP670', latestVersion: '2.0' }] };
-            (mockClient.listUpgradeOverviewFirmwares as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+    it('defaults to the stable channel, page 1 and pageSize 10', async () => {
+        const { client, tool } = setup();
 
-            registerListUpgradeOverviewFirmwaresTool(mockServer, mockClient);
+        const result = await tool.invoke();
 
-            const result = await toolHandler({ page: 1, pageSize: 10 }, { sessionId: 'test-session' });
+        expect(client.listUpgradeOverviewFirmwares).toHaveBeenCalledExactlyOnceWith(1, 10, 0, undefined);
+        expect(result).toEqual({ data: [{ latestVersion: '1.4' }], totalRows: 1 });
+    });
 
-            expect(mockClient.listUpgradeOverviewFirmwares).toHaveBeenCalledWith(1, 10, undefined);
-            expect(result).toEqual({
-                structuredContent: mockData,
-                content: [{ type: 'text', text: JSON.stringify(mockData, null, 2) }],
-            });
-        });
+    it.each([0, 1, 2])('passes channel %i, pagination and headers through', async (channel) => {
+        const { client, tool } = setup();
+        const headers = { 'X-Test': '1' };
 
-        it('should use default page and pageSize when not provided', async () => {
-            (mockClient.listUpgradeOverviewFirmwares as ReturnType<typeof vi.fn>).mockResolvedValue({});
+        await tool.invoke({ channel, page: 2, pageSize: 50, customHeaders: headers });
 
-            registerListUpgradeOverviewFirmwaresTool(mockServer, mockClient);
+        expect(client.listUpgradeOverviewFirmwares).toHaveBeenCalledExactlyOnceWith(2, 50, channel, headers);
+    });
 
-            await toolHandler({}, {});
+    it('rejects channels outside 0..2', () => {
+        const { tool } = setup();
+        const schema = tool.schema();
 
-            expect(mockClient.listUpgradeOverviewFirmwares).toHaveBeenCalledWith(1, 10, undefined);
-        });
+        expect(schema.safeParse({ channel: 3 }).success).toBe(false);
+        expect(schema.safeParse({ channel: -1 }).success).toBe(false);
+        expect(schema.safeParse({ channel: '1' }).success).toBe(false);
+    });
 
-        it('should return empty content on undefined response', async () => {
-            (mockClient.listUpgradeOverviewFirmwares as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+    it('propagates client errors', async () => {
+        const { client, tool } = setup();
+        client.listUpgradeOverviewFirmwares.mockRejectedValueOnce(new Error('API error'));
 
-            registerListUpgradeOverviewFirmwaresTool(mockServer, mockClient);
-
-            const result = await toolHandler({}, {});
-
-            expect(result).toEqual({ content: [] });
-        });
-
-        it('should handle errors', async () => {
-            const error = new Error('API error');
-            (mockClient.listUpgradeOverviewFirmwares as ReturnType<typeof vi.fn>).mockRejectedValue(error);
-
-            registerListUpgradeOverviewFirmwaresTool(mockServer, mockClient);
-
-            await expect(toolHandler({}, { sessionId: 'test' })).rejects.toThrow('API error');
-        });
+        await expect(tool.invoke()).rejects.toThrow('API error');
     });
 });
