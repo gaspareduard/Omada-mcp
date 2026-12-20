@@ -1021,11 +1021,20 @@ describe('omadaClient/device', () => {
     });
 
     describe('listUpgradeOverviewFirmwares', () => {
-        it('should return paginated overview firmware list', async () => {
+        it('always sends the required channel, defaulting to stable (0)', async () => {
             const resp = mockSimpleResponse({ data: [] });
             (mockRequest.get as ReturnType<typeof vi.fn>).mockResolvedValue(resp);
             await deviceOps.listUpgradeOverviewFirmwares(1, 10);
-            expect(mockRequest.get).toHaveBeenCalledWith('/api/upgrade/overview/firmwares', { page: 1, pageSize: 10 }, undefined);
+            expect(mockRequest.get).toHaveBeenCalledWith('/api/upgrade/overview/firmwares', { channel: 0, page: 1, pageSize: 10 }, undefined);
+        });
+
+        it('passes an explicit channel and custom headers', async () => {
+            const resp = mockSimpleResponse({ data: [{ latestVersion: '1.4' }] });
+            (mockRequest.get as ReturnType<typeof vi.fn>).mockResolvedValue(resp);
+            const headers = { 'X-Test': '1' };
+            const result = await deviceOps.listUpgradeOverviewFirmwares(2, 25, 2, headers);
+            expect(mockRequest.get).toHaveBeenCalledWith('/api/upgrade/overview/firmwares', { channel: 2, page: 2, pageSize: 25 }, headers);
+            expect(result).toEqual({ data: [{ latestVersion: '1.4' }] });
         });
     });
 

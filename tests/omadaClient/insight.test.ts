@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { InsightOperations } from '../../src/omadaClient/insight.js';
 import type { RequestHandler } from '../../src/omadaClient/request.js';
@@ -33,48 +33,99 @@ describe('InsightOperations', () => {
     });
 
     describe('listSiteThreatManagement', () => {
-        it('should list site threat management events', async () => {
+        const emptyPage: OmadaApiResponse<PaginatedResult<unknown>> = {
+            errorCode: 0,
+            result: { data: [], totalRows: 0, currentPage: 1, currentSize: 0 },
+        };
+
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
+        it('sends archived=false and a default last-24h window in seconds', async () => {
+            vi.useFakeTimers({ toFake: ['Date'] });
+            vi.setSystemTime(new Date(1_700_000_000_500));
             const mockResult: PaginatedResult<unknown> = {
                 data: [{ id: 'threat-1', severity: 'high' }],
                 totalRows: 1,
                 currentPage: 1,
                 currentSize: 1,
             };
-            const mockResponse: OmadaApiResponse<PaginatedResult<unknown>> = { errorCode: 0, result: mockResult };
-            vi.mocked(mockRequest.get).mockResolvedValue(mockResponse);
+            vi.mocked(mockRequest.get).mockResolvedValue({ errorCode: 0, result: mockResult });
 
             const result = await insightOps.listSiteThreatManagement({ page: 1, pageSize: 10 }, 'site-123');
 
             expect(mockSite.resolveSiteId).toHaveBeenCalledWith('site-123');
             expect(mockRequest.get).toHaveBeenCalledWith(
                 '/openapi/v1/test-omadac/sites/site-123/ips/grid/threat-management',
-                { page: 1, pageSize: 10 },
+                {
+                    archived: false,
+                    page: 1,
+                    pageSize: 10,
+                    'filters.startTime': 1_700_000_000 - 86_400,
+                    'filters.endTime': 1_700_000_000,
+                },
                 undefined
             );
             expect(result).toEqual(mockResult);
         });
 
-        it('should include optional filters when provided', async () => {
-            const mockResponse: OmadaApiResponse<PaginatedResult<unknown>> = {
-                errorCode: 0,
-                result: { data: [], totalRows: 0, currentPage: 1, currentSize: 0 },
-            };
-            vi.mocked(mockRequest.get).mockResolvedValue(mockResponse);
+        it('passes explicit seconds window and all optional filters', async () => {
+            vi.mocked(mockRequest.get).mockResolvedValue(emptyPage);
+            const headers = { 'X-Test': '1' };
 
             await insightOps.listSiteThreatManagement(
-                { page: 1, pageSize: 10, startTime: 1000000, endTime: 2000000, searchKey: 'attack' },
-                'site-123'
+                {
+                    page: 2,
+                    pageSize: 50,
+                    startTime: 1_682_000_000,
+                    endTime: 1_682_086_400,
+                    archived: true,
+                    severity: 0,
+                    sortTime: 'desc',
+                    searchKey: 'attack',
+                },
+                'site-123',
+                headers
             );
 
             expect(mockRequest.get).toHaveBeenCalledWith(
-                expect.any(String),
-                expect.objectContaining({
-                    'filters.startTime': 1000000,
-                    'filters.endTime': 2000000,
+                '/openapi/v1/test-omadac/sites/site-123/ips/grid/threat-management',
+                {
+                    archived: true,
+                    page: 2,
+                    pageSize: 50,
+                    'filters.startTime': 1_682_000_000,
+                    'filters.endTime': 1_682_086_400,
+                    'filters.severity': 0,
+                    'sorts.time': 'desc',
                     searchKey: 'attack',
-                }),
-                undefined
+                },
+                headers
             );
+        });
+
+        it('omits optional filters that were not provided', async () => {
+            vi.mocked(mockRequest.get).mockResolvedValue(emptyPage);
+
+            await insightOps.listSiteThreatManagement({ page: 1, pageSize: 10, startTime: 1, endTime: 2, searchKey: '' });
+
+            const params = vi.mocked(mockRequest.get).mock.calls[0][1] as Record<string, unknown>;
+            expect(mockSite.resolveSiteId).toHaveBeenCalledWith(undefined);
+            expect(params).not.toHaveProperty('filters.severity');
+            expect(params).not.toHaveProperty('sorts.time');
+            expect(params).not.toHaveProperty('searchKey');
+        });
+
+        it.each([
+            [{ startTime: 1_682_000_000 }, 'Provide both startTime and endTime in Unix seconds.'],
+            [{ endTime: 1_682_000_000 }, 'Provide both startTime and endTime in Unix seconds.'],
+            [{ startTime: 1_682_000_000_000, endTime: 1_682_086_400_000 }, 'looks like Unix milliseconds'],
+            [{ startTime: 1_682_086_400, endTime: 1_682_000_000 }, 'is after endTime'],
+        ])('rejects invalid window %j before resolving the site or calling the controller', async (window, message) => {
+            await expect(insightOps.listSiteThreatManagement({ page: 1, pageSize: 10, ...window }, 'site-123')).rejects.toThrow(message);
+            expect(mockSite.resolveSiteId).not.toHaveBeenCalled();
+            expect(mockRequest.get).not.toHaveBeenCalled();
         });
     });
 

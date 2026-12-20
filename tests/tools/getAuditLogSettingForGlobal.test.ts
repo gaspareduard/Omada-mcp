@@ -64,6 +64,27 @@ describe('tools/getAuditLogSettingForGlobal', () => {
             expect(result).toEqual({ content: [] });
         });
 
+        it('exposes notification event type codes as logKey', async () => {
+            const mockData = {
+                webhookConfig: { webhookEnable: false },
+                auditLogNotifications: [
+                    { key: 'CLOUD_ACCESS', ...{ shortMsg: 'Cloud Access', webhook: false } },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            };
+            (mockClient.getAuditLogSettingForGlobal as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+            registerGetAuditLogSettingForGlobalTool(mockServer, mockClient);
+            const result = (await toolHandler({}, { sessionId: 'test-session' })) as { structuredContent: unknown };
+            expect(result.structuredContent).toEqual({
+                webhookConfig: { webhookEnable: false },
+                auditLogNotifications: [
+                    { ...{ shortMsg: 'Cloud Access', webhook: false }, logKey: 'CLOUD_ACCESS' },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            });
+            expect(mockData.auditLogNotifications[0]).toHaveProperty('key', 'CLOUD_ACCESS');
+        });
+
         it('should handle errors', async () => {
             const error = new Error('API error');
             (mockClient.getAuditLogSettingForGlobal as ReturnType<typeof vi.fn>).mockRejectedValue(error);

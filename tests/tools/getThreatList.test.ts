@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { OmadaClient } from '../../src/omadaClient/index.js';
 import { registerGetThreatListTool } from '../../src/tools/getThreatList.js';
 import * as loggerModule from '../../src/utils/logger.js';
+import { toolHarness } from '../helpers/toolHarness.js';
 
 describe('tools/getThreatList', () => {
     let mockServer: McpServer;
@@ -105,6 +106,14 @@ describe('tools/getThreatList', () => {
                 structuredContent: mockData,
                 content: [{ type: 'text', text: JSON.stringify(mockData, null, 2) }],
             });
+        });
+
+        it('accepts every documented severity level (0 Critical to 4 Low) and rejects others', () => {
+            const schema = toolHarness(registerGetThreatListTool, mockClient).schema();
+            const base = { archived: false, startTime: 1682000000, endTime: 1682086400 };
+            expect(schema.safeParse({ ...base, severity: 4 }).success).toBe(true);
+            expect(schema.safeParse({ ...base, severity: 0 }).success).toBe(true);
+            expect(schema.safeParse({ ...base, severity: 5 }).success).toBe(false);
         });
 
         it('should handle errors', async () => {

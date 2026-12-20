@@ -29,22 +29,29 @@ import { ActionOperations } from './actions.js';
 import { AuthManager } from './auth.js';
 import { ClientOperations } from './client.js';
 import { ControllerOperations } from './controller.js';
-import { DeviceOperations } from './device.js';
+import { DeviceOperations, type FirmwareChannel } from './device.js';
 import { InsightOperations, type SiteThreatListOptions } from './insight.js';
-import { LogOperations, type LogQueryOptions } from './log.js';
+import {
+    type AlertLogQueryOptions,
+    type EventLogQueryOptions,
+    type GlobalLogModule,
+    LogOperations,
+    type LogQueryOptions,
+    type SiteLogModule,
+} from './log.js';
 import type { FileServerConfig, SiteFileRestoreInfo, SiteRestoreInfo } from './maintenance.js';
 import { MaintenanceOperations } from './maintenance.js';
-import { MonitorOperations } from './monitor.js';
-import { NetworkOperations, type SsidBasicConfig } from './network.js';
+import { type DashboardWindow, MonitorOperations } from './monitor.js';
+import { NetworkOperations, type SsidBasicConfig, type SsidDeviceType } from './network.js';
 import { RequestHandler } from './request.js';
 import type * as schemas from './requestSchemas.js';
 import { ScheduleOperations } from './schedules.js';
-import { SecurityOperations } from './security.js';
+import { SecurityOperations, type TopThreatsWindow } from './security.js';
 import { SiteOperations } from './site.js';
 import { type Input, type macFilterListSchema, SiteConfigOperations, type urlFilterTypeSchema } from './siteConfig.js';
 import { type SwitchPortChange, SwitchPortOperations } from './switchPorts.js';
 
-export type { LogQueryOptions, SiteThreatListOptions };
+export type { AlertLogQueryOptions, EventLogQueryOptions, GlobalLogModule, LogQueryOptions, SiteLogModule, SiteThreatListOptions };
 
 export type OmadaClientOptions = OmadaConnectionConfig;
 
@@ -707,8 +714,13 @@ export class OmadaClient {
         return await this.deviceOps.listUpgradeFirmwares(page, pageSize, customHeaders);
     }
 
-    public async listUpgradeOverviewFirmwares(page: number, pageSize: number, customHeaders?: CustomHeaders): Promise<unknown> {
-        return await this.deviceOps.listUpgradeOverviewFirmwares(page, pageSize, customHeaders);
+    public async listUpgradeOverviewFirmwares(
+        page: number,
+        pageSize: number,
+        channel: FirmwareChannel = 0,
+        customHeaders?: CustomHeaders
+    ): Promise<unknown> {
+        return await this.deviceOps.listUpgradeOverviewFirmwares(page, pageSize, channel, customHeaders);
     }
 
     public async listSitesStacks(siteId?: string, page?: number, pageSize?: number, customHeaders?: CustomHeaders): Promise<unknown> {
@@ -724,8 +736,8 @@ export class OmadaClient {
     }
 
     // Security operations (extended)
-    public async getTopThreats(customHeaders?: CustomHeaders): Promise<unknown[]> {
-        return await this.securityOps.getTopThreats(customHeaders);
+    public async getTopThreats(window?: TopThreatsWindow, customHeaders?: CustomHeaders): Promise<unknown> {
+        return await this.securityOps.getTopThreats(window, customHeaders);
     }
 
     public async getThreatSeverity(startTime: number, endTime: number, customHeaders?: CustomHeaders): Promise<unknown> {
@@ -899,8 +911,9 @@ export class OmadaClient {
         return await this.getSitesHealthGatewaysWansDetails(gatewayMac, siteId, customHeaders);
     }
 
-    public async getWanUsageStats(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown> {
-        return await this.networkOps.getWanUsageStats(siteId, customHeaders);
+    /** Deprecated alias: same GET .../dashboard/traffic-activities endpoint as getDashboardTrafficActivities. */
+    public async getWanUsageStats(siteId?: string, customHeaders?: CustomHeaders, window?: DashboardWindow): Promise<unknown> {
+        return await this.monitorOps.getDashboardTrafficActivities(siteId, customHeaders, window);
     }
 
     public async getWanNatConfig(page = 1, pageSize = 10, siteId?: string, customHeaders?: CustomHeaders): Promise<unknown> {
@@ -1033,8 +1046,8 @@ export class OmadaClient {
         return await this.networkOps.getEapUrlFilters(siteId, customHeaders);
     }
 
-    public async listAllSsids(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown[]> {
-        return await this.networkOps.listAllSsids(siteId, customHeaders);
+    public async listAllSsids(siteId?: string, customHeaders?: CustomHeaders, type: SsidDeviceType = 3): Promise<unknown[]> {
+        return await this.networkOps.listAllSsids(siteId, customHeaders, type);
     }
 
     public async getWanLanStatus(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown> {
@@ -1331,44 +1344,44 @@ export class OmadaClient {
     }
 
     // Monitor / dashboard operations
-    public async getDashboardWifiSummary(siteId?: string, customHeaders?: CustomHeaders, window?: { start: number; end: number }): Promise<unknown> {
+    public async getDashboardWifiSummary(siteId?: string, customHeaders?: CustomHeaders, window?: DashboardWindow): Promise<unknown> {
         return await this.monitorOps.getDashboardWifiSummary(siteId, customHeaders, window);
     }
 
-    public async getDashboardSwitchSummary(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown> {
-        return await this.monitorOps.getDashboardSwitchSummary(siteId, customHeaders);
+    public async getDashboardSwitchSummary(siteId?: string, customHeaders?: CustomHeaders, window?: DashboardWindow): Promise<unknown> {
+        return await this.monitorOps.getDashboardSwitchSummary(siteId, customHeaders, window);
     }
 
-    public async getTrafficDistribution(siteId?: string, start?: number, end?: number, customHeaders?: CustomHeaders): Promise<unknown> {
+    public async getTrafficDistribution(siteId: string | undefined, start: number, end: number, customHeaders?: CustomHeaders): Promise<unknown> {
         return await this.monitorOps.getTrafficDistribution(siteId, start, end, customHeaders);
     }
 
-    public async getRetryAndDroppedRate(siteId?: string, start?: number, end?: number, customHeaders?: CustomHeaders): Promise<unknown> {
+    public async getRetryAndDroppedRate(siteId: string | undefined, start: number, end: number, customHeaders?: CustomHeaders): Promise<unknown> {
         return await this.monitorOps.getRetryAndDroppedRate(siteId, start, end, customHeaders);
     }
 
-    public async getDashboardTrafficActivities(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown> {
-        return await this.monitorOps.getDashboardTrafficActivities(siteId, customHeaders);
+    public async getDashboardTrafficActivities(siteId?: string, customHeaders?: CustomHeaders, window?: DashboardWindow): Promise<unknown> {
+        return await this.monitorOps.getDashboardTrafficActivities(siteId, customHeaders, window);
     }
 
     public async getDashboardPoEUsage(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown> {
         return await this.monitorOps.getDashboardPoEUsage(siteId, customHeaders);
     }
 
-    public async getDashboardTopCpuUsage(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown[]> {
-        return await this.monitorOps.getDashboardTopCpuUsage(siteId, customHeaders);
+    public async getDashboardTopCpuUsage(siteId?: string, customHeaders?: CustomHeaders, window?: DashboardWindow): Promise<unknown[]> {
+        return await this.monitorOps.getDashboardTopCpuUsage(siteId, customHeaders, window);
     }
 
-    public async getDashboardTopMemoryUsage(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown[]> {
-        return await this.monitorOps.getDashboardTopMemoryUsage(siteId, customHeaders);
+    public async getDashboardTopMemoryUsage(siteId?: string, customHeaders?: CustomHeaders, window?: DashboardWindow): Promise<unknown[]> {
+        return await this.monitorOps.getDashboardTopMemoryUsage(siteId, customHeaders, window);
     }
 
-    public async getDashboardMostActiveSwitches(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown[]> {
-        return await this.monitorOps.getDashboardMostActiveSwitches(siteId, customHeaders);
+    public async getDashboardMostActiveSwitches(siteId?: string, customHeaders?: CustomHeaders, window?: DashboardWindow): Promise<unknown[]> {
+        return await this.monitorOps.getDashboardMostActiveSwitches(siteId, customHeaders, window);
     }
 
-    public async getDashboardMostActiveEaps(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown[]> {
-        return await this.monitorOps.getDashboardMostActiveEaps(siteId, customHeaders);
+    public async getDashboardMostActiveEaps(siteId?: string, customHeaders?: CustomHeaders, window?: DashboardWindow): Promise<unknown[]> {
+        return await this.monitorOps.getDashboardMostActiveEaps(siteId, customHeaders, window);
     }
 
     public async getDashboardOverview(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown> {
@@ -1379,7 +1392,7 @@ export class OmadaClient {
         return await this.monitorOps.getChannels(siteId, customHeaders);
     }
 
-    public async getIspLoad(siteId?: string, start?: number, end?: number, customHeaders?: CustomHeaders): Promise<unknown> {
+    public async getIspLoad(siteId: string | undefined, start: number, end: number, customHeaders?: CustomHeaders): Promise<unknown> {
         return await this.monitorOps.getIspLoad(siteId, start, end, customHeaders);
     }
 
@@ -1387,7 +1400,7 @@ export class OmadaClient {
         return await this.monitorOps.getInterference(siteId, customHeaders);
     }
 
-    public async getGridDashboardTunnelStats(siteId?: string, type?: number, customHeaders?: CustomHeaders): Promise<unknown> {
+    public async getGridDashboardTunnelStats(siteId: string | undefined, type: number, customHeaders?: CustomHeaders): Promise<unknown> {
         return await this.monitorOps.getGridDashboardTunnelStats(siteId, type, customHeaders);
     }
 
@@ -1395,7 +1408,7 @@ export class OmadaClient {
         return await this.monitorOps.getGridDashboardIpsecTunnelStats(siteId, customHeaders);
     }
 
-    public async getGridDashboardOpenVpnTunnelStats(siteId?: string, type?: number, customHeaders?: CustomHeaders): Promise<unknown> {
+    public async getGridDashboardOpenVpnTunnelStats(siteId: string | undefined, type: number, customHeaders?: CustomHeaders): Promise<unknown> {
         return await this.monitorOps.getGridDashboardOpenVpnTunnelStats(siteId, type, customHeaders);
     }
 
@@ -1446,11 +1459,19 @@ export class OmadaClient {
     }
 
     // Log operations
-    public async listSiteEvents(options: LogQueryOptions, siteId?: string, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
+    public async listSiteEvents(
+        options: EventLogQueryOptions<SiteLogModule>,
+        siteId?: string,
+        customHeaders?: CustomHeaders
+    ): Promise<PaginatedResult<unknown>> {
         return await this.logOps.listSiteEvents(options, siteId, customHeaders);
     }
 
-    public async listSiteAlerts(options: LogQueryOptions, siteId?: string, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
+    public async listSiteAlerts(
+        options: AlertLogQueryOptions<SiteLogModule>,
+        siteId?: string,
+        customHeaders?: CustomHeaders
+    ): Promise<PaginatedResult<unknown>> {
         return await this.logOps.listSiteAlerts(options, siteId, customHeaders);
     }
 
@@ -1458,11 +1479,11 @@ export class OmadaClient {
         return await this.logOps.listSiteAuditLogs(options, siteId, customHeaders);
     }
 
-    public async listGlobalEvents(options: LogQueryOptions, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
+    public async listGlobalEvents(options: EventLogQueryOptions<GlobalLogModule>, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
         return await this.logOps.listGlobalEvents(options, customHeaders);
     }
 
-    public async listGlobalAlerts(options: LogQueryOptions, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
+    public async listGlobalAlerts(options: AlertLogQueryOptions<GlobalLogModule>, customHeaders?: CustomHeaders): Promise<PaginatedResult<unknown>> {
         return await this.logOps.listGlobalAlerts(options, customHeaders);
     }
 

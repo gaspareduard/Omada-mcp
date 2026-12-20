@@ -1,126 +1,104 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OmadaClient } from '../../src/omadaClient/index.js';
+import { InsightOperations } from '../../src/omadaClient/insight.js';
+import type { RequestHandler } from '../../src/omadaClient/request.js';
+import type { SiteOperations } from '../../src/omadaClient/site.js';
 import { registerListSiteThreatManagementTool } from '../../src/tools/listSiteThreatManagement.js';
+import type { OmadaApiResponse } from '../../src/types/index.js';
 import * as loggerModule from '../../src/utils/logger.js';
+import { toolHarness } from '../helpers/toolHarness.js';
+
+const NOW_MS = 1_700_000_000_250;
+const NOW_S = 1_700_000_000;
 
 describe('tools/listSiteThreatManagement', () => {
-    let mockServer: McpServer;
-    let mockClient: OmadaClient;
-    let toolHandler: (args: unknown, extra: { sessionId?: string }) => Promise<unknown>;
-
     beforeEach(() => {
-        mockServer = {
-            registerTool: vi.fn((name, schema, handler) => {
-                toolHandler = handler;
-            }),
-        } as unknown as McpServer;
-
-        mockClient = {
-            listSiteThreatManagement: vi.fn(),
-        } as unknown as OmadaClient;
-
-        vi.spyOn(loggerModule.logger, 'info').mockImplementation(() => {
-            // Mock implementation
-        });
-        vi.spyOn(loggerModule.logger, 'error').mockImplementation(() => {
-            // Mock implementation
-        });
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(new Date(NOW_MS));
+        vi.spyOn(loggerModule.logger, 'info').mockImplementation(() => undefined);
+        vi.spyOn(loggerModule.logger, 'error').mockImplementation(() => undefined);
     });
 
     afterEach(() => {
+        vi.useRealTimers();
         vi.restoreAllMocks();
     });
 
-    describe('registerListSiteThreatManagementTool', () => {
-        it('should register the listSiteThreatManagement tool with correct schema', () => {
-            registerListSiteThreatManagementTool(mockServer, mockClient);
-            expect(mockServer.registerTool).toHaveBeenCalledWith('listSiteThreatManagement', expect.any(Object), expect.any(Function));
+    function setup() {
+        const get = vi.fn(async () => ({ errorCode: 0, result: { data: [{ id: 't1' }], totalRows: 1, currentPage: 1, currentSize: 1 } }));
+        const request = { get, ensureSuccess: (response: OmadaApiResponse<unknown>) => response.result } as unknown as RequestHandler;
+        const resolveSiteId = vi.fn(async (siteId?: string) => siteId ?? 'default-site');
+        const site = { resolveSiteId } as unknown as SiteOperations;
+        const client = new InsightOperations(request, site, (path) => `/openapi/v1/controller${path}`);
+        return { get, resolveSiteId, tool: toolHarness(registerListSiteThreatManagementTool, client) };
+    }
+
+    it('defaults to active threats in the last 24 hours (seconds) with page 1 and pageSize 100', async () => {
+        const { get, tool } = setup();
+
+        const result = await tool.invoke();
+
+        expect(get).toHaveBeenCalledExactlyOnceWith(
+            '/openapi/v1/controller/sites/default-site/ips/grid/threat-management',
+            { archived: false, page: 1, pageSize: 100, 'filters.startTime': NOW_S - 86_400, 'filters.endTime': NOW_S },
+            undefined
+        );
+        expect(result).toEqual({ data: [{ id: 't1' }], totalRows: 1, currentPage: 1, currentSize: 1 });
+    });
+
+    it('passes the explicit window, archived, severity, sort, search, site and headers through', async () => {
+        const { get, tool } = setup();
+        const headers = { 'X-Test': '1' };
+
+        await tool.invoke({
+            siteId: 'site-9',
+            page: 3,
+            pageSize: 20,
+            startTime: 1_682_000_000,
+            endTime: 1_682_086_400,
+            archived: true,
+            severity: 4,
+            sortTime: 'asc',
+            searchKey: 'scan',
+            customHeaders: headers,
         });
 
-        it('should execute successfully with no args', async () => {
-            const mockData = { result: [{ id: 'threat-1', type: 'intrusion', severity: 'high' }] };
-            (mockClient.listSiteThreatManagement as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+        expect(get).toHaveBeenCalledExactlyOnceWith(
+            '/openapi/v1/controller/sites/site-9/ips/grid/threat-management',
+            {
+                archived: true,
+                page: 3,
+                pageSize: 20,
+                'filters.startTime': 1_682_000_000,
+                'filters.endTime': 1_682_086_400,
+                'filters.severity': 4,
+                'sorts.time': 'asc',
+                searchKey: 'scan',
+            },
+            headers
+        );
+    });
 
-            registerListSiteThreatManagementTool(mockServer, mockClient);
+    it.each([
+        [{ startTime: 1_682_000_000 }, 'Provide both startTime and endTime in Unix seconds.'],
+        [{ startTime: 1_682_000_000_000, endTime: 1_682_086_400_000 }, 'looks like Unix milliseconds'],
+        [{ startTime: 1_682_086_400, endTime: 1_682_000_000 }, 'is after endTime'],
+    ])('rejects invalid window %j before any request', async (window, message) => {
+        const { get, resolveSiteId, tool } = setup();
 
-            const result = await toolHandler({}, { sessionId: 'test-session' });
+        await expect(tool.invoke(window)).rejects.toThrow(message);
+        expect(resolveSiteId).not.toHaveBeenCalled();
+        expect(get).not.toHaveBeenCalled();
+        expect(loggerModule.logger.error).toHaveBeenCalledWith('Tool failed', expect.objectContaining({ tool: 'listSiteThreatManagement' }));
+    });
 
-            expect(mockClient.listSiteThreatManagement).toHaveBeenCalledWith(
-                {
-                    page: undefined,
-                    pageSize: undefined,
-                    startTime: undefined,
-                    endTime: undefined,
-                    searchKey: undefined,
-                },
-                undefined,
-                undefined
-            );
-            expect(result).toEqual({
-                structuredContent: mockData,
-                content: [{ type: 'text', text: JSON.stringify(mockData, null, 2) }],
-            });
-        });
+    it('validates severity and sortTime in the schema', () => {
+        const { tool } = setup();
+        const schema = tool.schema();
 
-        it('should pass siteId when provided', async () => {
-            const mockData = { result: [] };
-            (mockClient.listSiteThreatManagement as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
-
-            registerListSiteThreatManagementTool(mockServer, mockClient);
-
-            await toolHandler({ siteId: 'test-site' }, { sessionId: 'test-session' });
-
-            expect(mockClient.listSiteThreatManagement).toHaveBeenCalledWith(
-                {
-                    page: undefined,
-                    pageSize: undefined,
-                    startTime: undefined,
-                    endTime: undefined,
-                    searchKey: undefined,
-                },
-                'test-site',
-                undefined
-            );
-        });
-
-        it('should pass all filter args', async () => {
-            const mockData = { result: [] };
-            (mockClient.listSiteThreatManagement as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
-
-            registerListSiteThreatManagementTool(mockServer, mockClient);
-
-            await toolHandler(
-                { page: 1, pageSize: 50, startTime: 1700000000000, endTime: 1700086400000, searchKey: 'intrusion', siteId: 'test-site' },
-                { sessionId: 'test-session' }
-            );
-
-            expect(mockClient.listSiteThreatManagement).toHaveBeenCalledWith(
-                {
-                    page: 1,
-                    pageSize: 50,
-                    startTime: 1700000000000,
-                    endTime: 1700086400000,
-                    searchKey: 'intrusion',
-                },
-                'test-site',
-                undefined
-            );
-        });
-
-        it('should handle errors', async () => {
-            const error = new Error('API error');
-            (mockClient.listSiteThreatManagement as ReturnType<typeof vi.fn>).mockRejectedValue(error);
-
-            registerListSiteThreatManagementTool(mockServer, mockClient);
-
-            await expect(toolHandler({}, { sessionId: 'test-session' })).rejects.toThrow('API error');
-
-            expect(loggerModule.logger.error).toHaveBeenCalledWith('Tool failed', {
-                tool: 'listSiteThreatManagement',
-                sessionId: 'test-session',
-                error: 'API error',
-            });
-        });
+        expect(schema.safeParse({ severity: 5 }).success).toBe(false);
+        expect(schema.safeParse({ severity: -1 }).success).toBe(false);
+        expect(schema.safeParse({ sortTime: 'newest' }).success).toBe(false);
+        expect(schema.safeParse({ archived: 'no' }).success).toBe(false);
+        expect(schema.safeParse({ severity: 0, sortTime: 'desc', archived: true }).success).toBe(true);
     });
 });

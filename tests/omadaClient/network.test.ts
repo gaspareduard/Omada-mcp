@@ -1270,14 +1270,39 @@ describe('NetworkOperations', () => {
     });
 
     describe('listAllSsids', () => {
-        it('should list all SSIDs across WLAN groups', async () => {
-            const mockData = [{ id: 'ssid-1', name: 'Corp-WiFi' }];
-            vi.mocked(mockRequest.fetchPaginated).mockResolvedValue(mockData);
+        const ssidsPath = '/openapi/v1/test-omadac/sites/site-123/wireless-network/ssids';
+
+        it('sends the required type (default 3) with a single GET and returns the bare WLAN-group array', async () => {
+            const mockData = [{ wlanId: 'w1', wlanName: 'Default', ssidList: [{ ssidId: 's1', ssidName: 'Corp-WiFi' }] }];
+            vi.mocked(mockRequest.get).mockResolvedValue({ errorCode: 0, result: mockData });
 
             const result = await networkOps.listAllSsids('site-123');
 
-            expect(mockRequest.fetchPaginated).toHaveBeenCalledWith('/openapi/v1/test-omadac/sites/site-123/wireless-network/ssids', {}, undefined);
+            expect(mockRequest.get).toHaveBeenCalledExactlyOnceWith(ssidsPath, { type: 3 }, undefined);
+            expect(mockRequest.fetchPaginated).not.toHaveBeenCalled();
             expect(result).toEqual(mockData);
+        });
+
+        it('passes an explicit type and custom headers', async () => {
+            vi.mocked(mockRequest.get).mockResolvedValue({ errorCode: 0, result: [] });
+            const headers = { 'X-Test': '1' };
+
+            const result = await networkOps.listAllSsids('site-123', headers, 1);
+
+            expect(mockRequest.get).toHaveBeenCalledWith(ssidsPath, { type: 1 }, headers);
+            expect(result).toEqual([]);
+        });
+
+        it.each([null, undefined, {}])('returns an empty array when the controller result is %j', async (result) => {
+            vi.mocked(mockRequest.get).mockResolvedValue({ errorCode: 0, result });
+
+            await expect(networkOps.listAllSsids('site-123')).resolves.toEqual([]);
+        });
+
+        it('rejects a non-array result instead of misreporting it', async () => {
+            vi.mocked(mockRequest.get).mockResolvedValue({ errorCode: 0, result: { data: [], totalRows: 0 } });
+
+            await expect(networkOps.listAllSsids('site-123')).rejects.toThrow('Unexpected SSID list response');
         });
     });
 
@@ -2105,11 +2130,8 @@ describe('NetworkOperations', () => {
     });
 
     describe('getWanUsageStats', () => {
-        it('should fetch WAN usage stats', async () => {
-            const mockResponse: OmadaApiResponse<unknown> = { errorCode: 0, result: {} };
-            vi.mocked(mockRequest.get).mockResolvedValue(mockResponse);
-            await networkOps.getWanUsageStats('site-123');
-            expect(mockRequest.get).toHaveBeenCalledWith('/openapi/v1/test-omadac/sites/site-123/dashboard/traffic-activities', undefined, undefined);
+        it('no longer duplicates the dashboard traffic-activities endpoint (MonitorOperations owns it)', () => {
+            expect((networkOps as unknown as Record<string, unknown>).getWanUsageStats).toBeUndefined();
         });
     });
 

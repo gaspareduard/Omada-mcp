@@ -1,7 +1,7 @@
 import { AxiosError, AxiosHeaders, type AxiosInstance } from 'axios';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthManager } from '../../src/omadaClient/auth.js';
-import { RequestHandler, type RequestHandlerOptions } from '../../src/omadaClient/request.js';
+import { OmadaApiError, OmadaHttpError, RequestHandler, type RequestHandlerOptions, redactRequestPath } from '../../src/omadaClient/request.js';
 import { logger } from '../../src/utils/logger.js';
 import { maskValue } from '../../src/utils/redact.js';
 
@@ -317,6 +317,126 @@ describe('RequestHandler', () => {
                 data: { tokens: maskValue(['a', 'b']), password: maskValue(123) },
             })
         );
+    });
+
+    describe('controller HTTP 400 without a JSON envelope', () => {
+        const tomcat400 =
+            '<!doctype html><html lang="en"><head><title>HTTP Status 400 – Bad Request</title></head><body><h1>HTTP Status 400 – Bad Request</h1></body></html>';
+        const eventsUrl = '/openapi/v1/abc123/sites/s1/logs/events?page=1&pageSize=10';
+
+        it.each([
+            ['an HTML body', tomcat400],
+            ['an empty-string body', ''],
+            ['no body', undefined],
+            ['a null body', null],
+        ])('maps a GET rejected with %s to an actionable OmadaHttpError without retrying', async (_label, body) => {
+            const failure = httpError(400, body, { 'content-type': 'text/html;charset=utf-8' });
+            // httpError() defaults an undefined body to {}; restore the exact body under test.
+            (failure.response as { data: unknown }).data = body;
+            http.request.mockRejectedValue(failure);
+            const error = await settle(handler.get(eventsUrl, { page: 1 })).catch((caught: unknown) => caught);
+            expect(error).toBeInstanceOf(OmadaHttpError);
+            expect(error).not.toBeInstanceOf(OmadaApiError);
+            expect(error).not.toBeInstanceOf(AxiosError);
+            const httpFailure = error as OmadaHttpError;
+            expect(httpFailure).toMatchObject({ name: 'OmadaHttpError', status: 400, method: 'GET', path: '/sites/s1/logs/events' });
+            expect(httpFailure.message).toBe(
+                'Controller rejected the request parameters (HTTP 400, non-JSON response) for GET /sites/s1/logs/events. A required query parameter may be missing or malformed.'
+            );
+            expect(httpFailure.message).not.toContain('abc123');
+            expect(httpFailure.message).not.toContain('<html');
+            expect(httpFailure.message).not.toContain('page=');
+            expect(httpFailure.cause).toBeUndefined();
+            expect(JSON.stringify(httpFailure)).not.toContain('access-token');
+            expect(http.request).toHaveBeenCalledTimes(1);
+            expect(auth.clearToken).not.toHaveBeenCalled();
+        });
+
+        it('logs status and content type at error level without the body', async () => {
+            http.request.mockRejectedValue(httpError(400, tomcat400, { 'content-type': 'text/html;charset=utf-8' }));
+            await expect(settle(handler.get(eventsUrl))).rejects.toBeInstanceOf(OmadaHttpError);
+            expect(logger.error).toHaveBeenCalledWith('Omada request failed', {
+                method: 'GET',
+                url: eventsUrl,
+                status: 400,
+                contentType: 'text/html;charset=utf-8',
+                message: 'Controller request failed',
+            });
+            expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain('<html');
+        });
+
+        it('reads a capitalised Content-Type header and tolerates missing or non-string headers', async () => {
+            http.request.mockRejectedValueOnce(httpError(400, tomcat400, { 'Content-Type': 'text/html' }));
+            await expect(settle(handler.get(eventsUrl))).rejects.toBeInstanceOf(OmadaHttpError);
+            expect(logger.error).toHaveBeenLastCalledWith('Omada request failed', expect.objectContaining({ contentType: 'text/html' }));
+            const noHeaders = httpError(400, tomcat400);
+            (noHeaders.response as { headers: unknown }).headers = undefined;
+            http.request.mockRejectedValueOnce(noHeaders);
+            await expect(settle(handler.get(eventsUrl))).rejects.toBeInstanceOf(OmadaHttpError);
+            expect(logger.error).toHaveBeenLastCalledWith('Omada request failed', expect.objectContaining({ status: 400, contentType: undefined }));
+            const numericHeader = httpError(400, tomcat400);
+            (numericHeader.response as { headers: unknown }).headers = { 'content-type': 7 };
+            http.request.mockRejectedValueOnce(numericHeader);
+            await expect(settle(handler.get(eventsUrl))).rejects.toBeInstanceOf(OmadaHttpError);
+            expect(logger.error).toHaveBeenLastCalledWith('Omada request failed', expect.objectContaining({ contentType: undefined }));
+            http.request.mockRejectedValueOnce(new Error('plain failure'));
+            await expect(settle(handler.get(eventsUrl))).rejects.toThrow('plain failure');
+            expect(logger.error).toHaveBeenLastCalledWith(
+                'Omada request failed',
+                expect.objectContaining({ status: undefined, contentType: undefined })
+            );
+        });
+
+        it('maps on the retry=false path too', async () => {
+            http.request.mockRejectedValue(httpError(400, tomcat400));
+            await expect(settle(handler.request({ method: 'get', url: eventsUrl }, false))).rejects.toMatchObject({
+                name: 'OmadaHttpError',
+                method: 'GET',
+                path: '/sites/s1/logs/events',
+            });
+            expect(http.request).toHaveBeenCalledTimes(1);
+        });
+
+        it('mentions request body fields for writes and strips an absolute URL', async () => {
+            http.request.mockRejectedValue(httpError(400, tomcat400));
+            await expect(
+                settle(handler.post('https://omada.local:8043/openapi/v2/abc123/sites/s1/lan-networks?x=1', { name: 'lan' }))
+            ).rejects.toThrow(
+                'Controller rejected the request parameters (HTTP 400, non-JSON response) for POST /sites/s1/lan-networks. A required query parameter or request body field may be missing or malformed.'
+            );
+            expect(http.request).toHaveBeenCalledTimes(1);
+        });
+
+        it('leaves JSON-envelope 400s, other statuses and non-HTTP failures unchanged', async () => {
+            const envelope = httpError(400, { errorCode: -1001, msg: 'Invalid request parameters.' });
+            http.request.mockRejectedValueOnce(envelope);
+            await expect(settle(handler.get(eventsUrl))).rejects.toBe(envelope);
+            const arrayBody = httpError(400, []);
+            http.request.mockRejectedValueOnce(arrayBody);
+            await expect(settle(handler.get(eventsUrl))).rejects.toBe(arrayBody);
+            const html500 = httpError(500, '<html>Internal error</html>', { 'content-type': 'text/html' });
+            http.request.mockRejectedValueOnce(html500);
+            await expect(settle(handler.get(eventsUrl))).rejects.toBe(html500);
+            const html500NoRetry = httpError(500, '<html>Internal error</html>');
+            http.request.mockRejectedValueOnce(html500NoRetry);
+            await expect(settle(handler.request({ url: eventsUrl }, false))).rejects.toBe(html500NoRetry);
+            const network = new AxiosError('Certificate', 'CERT_HAS_EXPIRED');
+            http.request.mockRejectedValueOnce(network);
+            await expect(settle(handler.get(eventsUrl))).rejects.toBe(network);
+        });
+
+        it.each([
+            ['/openapi/v1/abc123/sites/s1/logs/events?x=1', '/sites/s1/logs/events'],
+            ['/openapi/v2/abc%2F123/sites/s1/lan-networks#frag', '/sites/s1/lan-networks'],
+            ['https://omada.local/openapi/v1/abc123/sites?page=1', '/sites'],
+            ['http://10.0.0.1:8043/openapi/v1/abc123', '/'],
+            ['/openapi/authorize/token?grant_type=x', '/openapi/authorize/token'],
+            ['/items', '/items'],
+            ['unknown-url', 'unknown-url'],
+            ['?only=query', '/'],
+        ])('redacts request path %s to %s', (url, expected) => {
+            expect(redactRequestPath(url)).toBe(expected);
+        });
     });
 
     describe('fetchCollection', () => {

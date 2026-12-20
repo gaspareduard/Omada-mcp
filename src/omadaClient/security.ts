@@ -1,6 +1,16 @@
 import type { CustomHeaders, OmadaApiResponse, PaginatedResult } from '../types/index.js';
 import type { GetThreatListOptions, ThreatInfo } from '../types/threatInfo.js';
+import { resolveSecondWindow } from '../utils/time-window.js';
 import type { RequestHandler } from './request.js';
+
+/** Optional explicit window for {@link SecurityOperations.getTopThreats}, Unix seconds. Both or neither. */
+export interface TopThreatsWindow {
+    startTime?: number;
+    endTime?: number;
+}
+
+/** Default top-threats window: the last 24 hours, in seconds. */
+export const TOP_THREATS_DEFAULT_WINDOW_SECONDS = 86_400;
 
 /**
  * Security-related operations for the Omada API.
@@ -59,19 +69,31 @@ export class SecurityOperations {
     }
 
     /**
-     * Get top threats from the global view threat management.
-     * OperationId: getTopThreatList
+     * Get the top threats (by geography and classification) from the global threat-management view.
+     * OperationId: getGlobalTopThreatList (13-global-security.json)
+     *
+     * startTime and endTime are required by the controller (HTTP 400 when missing).
+     * The spec does not state the unit; sibling threat operations use Unix seconds,
+     * so seconds are sent. Defaults to the last 24 hours ending now.
+     *
+     * @returns The controller result object, `{ geo: [...], classification: [...] }`.
      */
-    public async getTopThreats(customHeaders?: CustomHeaders): Promise<unknown[]> {
+    public async getTopThreats(window: TopThreatsWindow = {}, customHeaders?: CustomHeaders): Promise<unknown> {
+        const { start, end } = resolveSecondWindow(
+            { start: window.startTime, end: window.endTime },
+            { defaultSeconds: TOP_THREATS_DEFAULT_WINDOW_SECONDS, names: { start: 'startTime', end: 'endTime' } }
+        );
         const path = this.buildPath('/security/threat-management/top');
-        const response = await this.request.get<OmadaApiResponse<unknown[]>>(path, undefined, customHeaders);
-        this.request.ensureSuccess(response);
-        return response.result ?? [];
+        const response = await this.request.get<OmadaApiResponse<unknown>>(path, { startTime: start, endTime: end }, customHeaders);
+        return this.request.ensureSuccess(response);
     }
 
     /**
-     * Get threat severity summary from the global view.
-     * OperationId: getThreatSeverity
+     * Get the global threat count per severity level (critical, major, moderate, minor, low).
+     * OperationId: getThreatCount (13-global-security.json)
+     *
+     * @param startTime - Window start, Unix seconds.
+     * @param endTime - Window end, Unix seconds.
      */
     public async getThreatSeverity(startTime: number, endTime: number, customHeaders?: CustomHeaders): Promise<unknown> {
         const path = this.buildPath('/security/threat-management/severity');

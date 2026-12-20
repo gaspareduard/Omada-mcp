@@ -1,107 +1,143 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OmadaClient } from '../../src/omadaClient/index.js';
+
 import { registerListGlobalAlertsTool } from '../../src/tools/listGlobalAlerts.js';
-import * as loggerModule from '../../src/utils/logger.js';
+import { logger } from '../../src/utils/logger.js';
+import { toolHarness } from '../helpers/toolHarness.js';
+
+const NOW = 1797790124000;
+const DAY_MS = 86_400_000;
 
 describe('tools/listGlobalAlerts', () => {
-    let mockServer: McpServer;
-    let mockClient: OmadaClient;
-    let toolHandler: (args: unknown, extra: { sessionId?: string }) => Promise<unknown>;
-
     beforeEach(() => {
-        mockServer = {
-            registerTool: vi.fn((name, schema, handler) => {
-                toolHandler = handler;
-            }),
-        } as unknown as McpServer;
-
-        mockClient = {
-            listGlobalAlerts: vi.fn(),
-        } as unknown as OmadaClient;
-
-        vi.spyOn(loggerModule.logger, 'info').mockImplementation(() => {
-            // Mock implementation
-        });
-        vi.spyOn(loggerModule.logger, 'error').mockImplementation(() => {
-            // Mock implementation
-        });
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(NOW);
+        vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+        vi.spyOn(logger, 'error').mockImplementation(() => undefined);
     });
 
     afterEach(() => {
+        vi.useRealTimers();
         vi.restoreAllMocks();
     });
 
-    describe('registerListGlobalAlertsTool', () => {
-        it('should register the listGlobalAlerts tool with correct schema', () => {
-            registerListGlobalAlertsTool(mockServer, mockClient);
-            expect(mockServer.registerTool).toHaveBeenCalledWith('listGlobalAlerts', expect.any(Object), expect.any(Function));
+    function setup(page: object = { totalRows: 0, currentPage: 1, currentSize: 100, data: [] }) {
+        const client = { listGlobalAlerts: vi.fn(async () => page) };
+        return { client, tool: toolHarness(registerListGlobalAlertsTool, client) };
+    }
+
+    it('registers listGlobalAlerts with a description of the default window and logKey', () => {
+        const registerTool = vi.fn();
+        registerListGlobalAlertsTool({ registerTool } as unknown as McpServer, setup().client as never);
+        expect(registerTool).toHaveBeenCalledWith('listGlobalAlerts', expect.any(Object), expect.any(Function));
+        const description = (registerTool.mock.calls[0][1] as { description: string }).description;
+        expect(description).toContain('last 24 hours');
+        expect(description).toContain('logKey');
+    });
+
+    it('queries the last 24 hours by default and echoes the window', async () => {
+        const { client, tool } = setup();
+        const result = await tool.invoke();
+
+        expect(client.listGlobalAlerts).toHaveBeenCalledExactlyOnceWith(
+            { page: 1, pageSize: 100, startTime: NOW - DAY_MS, endTime: NOW, module: undefined, resolved: undefined },
+            undefined
+        );
+        expect(result.window).toEqual({
+            startTime: NOW - DAY_MS,
+            endTime: NOW,
+            unit: 'unix-milliseconds',
+            timezone: 'UTC',
+            bounds: 'inclusive',
+            source: 'default',
+            windowHours: 24,
         });
+        expect(result).not.toHaveProperty('warnings');
+    });
 
-        it('should execute successfully with no args', async () => {
-            const mockData = { result: [{ id: 'alert-1', message: 'Device offline' }] };
-            (mockClient.listGlobalAlerts as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+    it('looks back windowHours from now', async () => {
+        const { client, tool } = setup();
+        const result = await tool.invoke({ windowHours: 168 });
 
-            registerListGlobalAlertsTool(mockServer, mockClient);
+        expect(client.listGlobalAlerts).toHaveBeenCalledWith(expect.objectContaining({ startTime: NOW - 7 * DAY_MS, endTime: NOW }), undefined);
+        expect(result.window).toMatchObject({ source: 'windowHours', windowHours: 168 });
+    });
 
-            const result = await toolHandler({}, { sessionId: 'test-session' });
+    it('passes explicit inclusive millisecond bounds and headers', async () => {
+        const { client, tool } = setup();
+        const headers = { 'X-Request-Id': 'logs' };
+        const result = await tool.invoke({ page: 2, pageSize: 50, startTime: 1700000000000, endTime: 1700086400000, customHeaders: headers });
 
-            expect(mockClient.listGlobalAlerts).toHaveBeenCalledWith(
-                {
-                    page: undefined,
-                    pageSize: undefined,
-                    startTime: undefined,
-                    endTime: undefined,
-                    searchKey: undefined,
-                },
-                undefined
-            );
-            expect(result).toEqual({
-                structuredContent: mockData,
-                content: [{ type: 'text', text: JSON.stringify(mockData, null, 2) }],
-            });
+        expect(client.listGlobalAlerts).toHaveBeenCalledExactlyOnceWith(
+            { page: 2, pageSize: 50, startTime: 1700000000000, endTime: 1700086400000, module: undefined, resolved: undefined },
+            headers
+        );
+        expect(result.window).toEqual({
+            startTime: 1700000000000,
+            endTime: 1700086400000,
+            unit: 'unix-milliseconds',
+            timezone: 'UTC',
+            bounds: 'inclusive',
+            source: 'explicit',
         });
+    });
 
-        it('should execute successfully with pagination and filter args', async () => {
-            const mockData = { result: [] };
-            (mockClient.listGlobalAlerts as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+    it.each([
+        ['a single bound', { startTime: 1700000000000 }, /Provide both startTime and endTime/],
+        ['only endTime', { endTime: 1700000000000 }, /Provide both startTime and endTime/],
+        ['bounds with windowHours', { startTime: 1700000000000, endTime: 1700086400000, windowHours: 2 }, /not both/],
+        ['a reversed window', { startTime: 1700086400000, endTime: 1700000000000 }, /is after endTime/],
+        ['seconds', { startTime: 1700000000, endTime: 1700086400 }, /looks like Unix seconds/],
+    ])('rejects %s without calling the controller', async (_label, args, message) => {
+        const { client, tool } = setup();
+        await expect(tool.invoke(args)).rejects.toThrow(message);
+        expect(client.listGlobalAlerts).not.toHaveBeenCalled();
+    });
 
-            registerListGlobalAlertsTool(mockServer, mockClient);
+    it('forwards the module filter and resolved=false', async () => {
+        const { client, tool } = setup();
+        await tool.invoke({ module: 'Device', resolved: false });
+        expect(client.listGlobalAlerts).toHaveBeenCalledWith(expect.objectContaining({ module: 'Device', resolved: false }), undefined);
+    });
 
-            const result = await toolHandler(
-                { page: 2, pageSize: 50, startTime: 1700000000000, endTime: 1700086400000, searchKey: 'offline' },
-                { sessionId: 'test-session' }
-            );
+    it('rejects module values the global API does not accept', () => {
+        const schema = setup().tool.schema();
+        expect(schema.safeParse({ module: 'Device' }).success).toBe(true);
+        expect(schema.safeParse({ module: 'Client' }).success).toBe(false);
+        expect(schema.safeParse({ module: 'device' }).success).toBe(false);
+        expect(schema.safeParse({ windowHours: 721 }).success).toBe(false);
+        expect(schema.safeParse({ startTime: -1, endTime: 1 }).success).toBe(false);
+    });
 
-            expect(mockClient.listGlobalAlerts).toHaveBeenCalledWith(
-                {
-                    page: 2,
-                    pageSize: 50,
-                    startTime: 1700000000000,
-                    endTime: 1700086400000,
-                    searchKey: 'offline',
-                },
-                undefined
-            );
-            expect(result).toEqual({
-                structuredContent: mockData,
-                content: [{ type: 'text', text: JSON.stringify(mockData, null, 2) }],
-            });
+    it('ignores searchKey, does not forward it and returns a warning', async () => {
+        const { client, tool } = setup();
+        const result = await tool.invoke({ searchKey: 'AP1' });
+
+        const [options] = client.listGlobalAlerts.mock.calls[0] as unknown as [Record<string, unknown>];
+        expect(options).not.toHaveProperty('searchKey');
+        expect(result.warnings).toEqual([expect.stringContaining('searchKey is not supported')]);
+    });
+
+    it('exposes the event type code as logKey and keeps page metadata', async () => {
+        const { tool } = setup({
+            totalRows: 1,
+            currentPage: 1,
+            currentSize: 100,
+            data: [{ id: 'e1', key: 'OSG_DHCP_S', module: 'Device', content: 'DHCP Server allocated IP address', time: NOW - 1000 }],
+            alertLogStat: { totalLogNum: 1 },
         });
+        const result = await tool.invoke();
 
-        it('should handle errors', async () => {
-            const error = new Error('API error');
-            (mockClient.listGlobalAlerts as ReturnType<typeof vi.fn>).mockRejectedValue(error);
+        expect(result).toMatchObject({ totalRows: 1, alertLogStat: { totalLogNum: 1 } });
+        expect(result.data).toEqual([
+            { id: 'e1', logKey: 'OSG_DHCP_S', module: 'Device', content: 'DHCP Server allocated IP address', time: NOW - 1000 },
+        ]);
+    });
 
-            registerListGlobalAlertsTool(mockServer, mockClient);
-
-            await expect(toolHandler({}, { sessionId: 'test-session' })).rejects.toThrow('API error');
-
-            expect(loggerModule.logger.error).toHaveBeenCalledWith('Tool failed', {
-                tool: 'listGlobalAlerts',
-                sessionId: 'test-session',
-                error: 'API error',
-            });
-        });
+    it('logs and rethrows controller errors', async () => {
+        const { client, tool } = setup();
+        client.listGlobalAlerts.mockRejectedValue(new Error('API error'));
+        await expect(tool.invoke()).rejects.toThrow('API error');
+        expect(logger.error).toHaveBeenCalledWith('Tool failed', expect.objectContaining({ tool: 'listGlobalAlerts', error: 'API error' }));
     });
 });

@@ -6,6 +6,20 @@
 - one-to-one NAT write tools read existing rules through the existing `listOneToOneNatRules` operation instead of a duplicate implementation
 - explain the controller's `General error.` from the gateway ACL list (`listOsgAcls`, and the `updateGatewayAcl`/`deleteAcl` lookups): on controller 6.2.14.11 the Open API fails the whole list when a stored gateway ACL rule has no state mode, a controller NullPointerException rather than a request problem
 - `getApRadios` returns the controller's `ApRadiosDetail` object (per-band `radioTraffic*` counters and `wp*` live channel, power and utilisation) instead of always returning `[]` (#28)
+- event and alert log tools (`listSiteEvents`, `listSiteAlerts`, `listGlobalEvents`, `listGlobalAlerts`) always send the time window the controller requires: the last 24 hours by default, or `windowHours` (1–720), or both inclusive millisecond `startTime`/`endTime`. One bound, a reversed window, seconds values and mixing bounds with `windowHours` are rejected before any request. Results echo the applied `window`. New `module` filter (case-sensitive) and `resolved` filter for alerts. `searchKey` is deprecated, ignored and returns a warning (#34, reported by 3r1cKBS)
+- log records and log notification settings expose the event type code as `logKey` instead of a masked `key` (event/alert list tools, `diagnoseLogs`, `getLogSettingForSite`/`Global`, their V2 variants and the audit log settings)
+- fix ten read tools that always failed with HTTP 400 because they omitted spec-required query parameters (#34):
+  - `getDashboardSwitchSummary`, `getDashboardTrafficActivities`, `getDashboardTopCpuUsage`, `getDashboardTopMemoryUsage`, `getDashboardMostActiveSwitches` and `getDashboardMostActiveEaps` send a Unix-seconds `start`/`end` window: optional, both or neither, default the last hour. `getDashboardWifiSummary` and the deprecated `getWanUsageStats`/`getTrafficStats` accept the same window
+  - `listSiteThreatManagement` sends `archived` (default `false`) and a Unix-seconds window (default the last 24 hours; it was documented as milliseconds), and adds `severity` and `sortTime` filters
+  - `getTopThreats` sends a Unix-seconds `startTime`/`endTime` window (default the last 24 hours) and returns the controller's `{ geo, classification }` object
+  - `listUpgradeOverviewFirmwares` sends `channel` (0 stable by default, 1 RC, 2 beta)
+  - `listAllSsids` sends `type` (1 AP, 2 wireless router, 3 both by default) and returns WLAN groups with their SSID lists; the old description of security and band-steering fields was wrong
+- `getPastClientNum` still takes Unix seconds but sends milliseconds, because controller 6.3.0.111 reads this endpoint in milliseconds despite the spec; it returned zero counts before. `getPastClientNum`, `getTrafficDistribution`, `getRetryAndDroppedRate`, `getIspLoad` and the deprecated `getGlobalSecuritySetting` reject millisecond values and reversed windows, which the controller would answer with silently empty data
+- an HTTP 400 with a non-JSON body (the controller's HTML error page) now reports the method and redacted path and says a required parameter may be missing, instead of `Request failed with status code 400`
+- remove the duplicate traffic-activities client method; `getWanUsageStats` delegates to the dashboard operation
+- `getThreatCount` describes the severity levels the controller returns (`critical`, `major`, `moderate`, `minor`, `low`)
+- `getThreatList` accepts every documented `severity` level, 0 Critical to 4 Low (it stopped at 3 and called level 2 "Concerning"); the grid tunnel-stats client methods require the spec-required `type`
+- add a spec-conformance regression test (`tests/spec/requiredQueryParams.test.ts`) that sends each covered operation with minimal arguments and checks every spec-required query parameter is present and every sent parameter is documented
 
 ## 0.19.0-rc.2 - 2026-11-11
 

@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { OmadaClient } from '../omadaClient/index.js';
 import { siteInputSchema, toToolResult, wrapToolHandler } from '../server/common.js';
 import { diagnosticCompleteness, pageObservation, readDiagnosticSection } from '../utils/diagnostics.js';
+import { exposeLogKeys } from '../utils/log-records.js';
 
 export function registerDiagnoseLogsTool(server: McpServer, client: OmadaClient): void {
     server.registerTool(
@@ -18,8 +19,8 @@ export function registerDiagnoseLogsTool(server: McpServer, client: OmadaClient)
             const startTime = endTime - windowHours * 3600000;
             const query = { page: 1, pageSize: 20, startTime, endTime };
             const [events, alerts, audit, loggingSettings, auditSettings] = await Promise.all([
-                readDiagnosticSection(() => client.listSiteEvents(query, resolvedSiteId, customHeaders)),
-                readDiagnosticSection(() => client.listSiteAlerts(query, resolvedSiteId, customHeaders)),
+                readDiagnosticSection(async () => exposeLogKeys(await client.listSiteEvents(query, resolvedSiteId, customHeaders))),
+                readDiagnosticSection(async () => exposeLogKeys(await client.listSiteAlerts(query, resolvedSiteId, customHeaders))),
                 readDiagnosticSection(() => client.listSiteAuditLogs(query, resolvedSiteId, customHeaders)),
                 readDiagnosticSection(() => client.getLogSettingForSite(resolvedSiteId, customHeaders)),
                 readDiagnosticSection(() => client.getAuditLogSettingForSite(resolvedSiteId, customHeaders)),

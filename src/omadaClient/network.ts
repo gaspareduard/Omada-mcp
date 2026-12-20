@@ -4,6 +4,9 @@ import type { CustomHeaders, OmadaApiResponse, PaginatedResult } from '../types/
 import { OmadaApiError, type RequestHandler } from './request.js';
 import type { SiteOperations } from './site.js';
 
+/** Device type filter for the site SSID list: 1 AP, 2 wireless router, 3 AP and wireless router. */
+export type SsidDeviceType = 1 | 2 | 3;
+
 // Writable request fields from 04-site-setting.json. Strip GET-only metadata when
 // constructing the complete, required basic-config body; tool changes are strict.
 const ssidPskSettingOpenApiVOSchema = z
@@ -615,13 +618,24 @@ export class NetworkOperations {
     }
 
     /**
-     * List wireless SSIDs across all WLAN groups.
-     * OperationId: getSsidListAll
+     * List wireless SSIDs across all WLAN groups of a site.
+     * OperationId: getSsidsBySite (04-site-setting.json). Delegates to {@link getSsidsBySite}.
+     *
+     * The controller requires `type` (HTTP 400 when missing) and returns a bare array of
+     * `{ wlanId, wlanName, ssidList }` (one entry per WLAN group), not a paginated object.
+     *
+     * @param type - Device type: 1 AP, 2 wireless router, 3 both (default).
      */
-    public async listAllSsids(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown[]> {
-        const resolvedSiteId = await this.site.resolveSiteId(siteId);
-        const path = this.buildPath(`/sites/${encodeURIComponent(resolvedSiteId)}/wireless-network/ssids`);
-        return await this.request.fetchPaginated<unknown>(path, {}, customHeaders);
+    public async listAllSsids(siteId?: string, customHeaders?: CustomHeaders, type: SsidDeviceType = 3): Promise<unknown[]> {
+        const result = await this.getSsidsBySite(type, siteId, customHeaders);
+        if (Array.isArray(result)) {
+            return result;
+        }
+        // ensureSuccess maps an absent result to {}: treat that as "no WLAN groups".
+        if (result === null || result === undefined || (typeof result === 'object' && Object.keys(result).length === 0)) {
+            return [];
+        }
+        throw new Error('Unexpected SSID list response: expected an array of WLAN groups.');
     }
 
     /**
@@ -1631,17 +1645,6 @@ export class NetworkOperations {
     public async getWanQosConfig(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown> {
         const resolvedSiteId = await this.site.resolveSiteId(siteId);
         const path = this.buildPath(`/sites/${encodeURIComponent(resolvedSiteId)}/qos/gateway/wans`);
-        const response = await this.request.get<OmadaApiResponse<unknown>>(path, undefined, customHeaders);
-        return this.request.ensureSuccess(response);
-    }
-
-    /**
-     * Get WAN traffic usage statistics.
-     * OperationId: getTrafficActivities
-     */
-    public async getWanUsageStats(siteId?: string, customHeaders?: CustomHeaders): Promise<unknown> {
-        const resolvedSiteId = await this.site.resolveSiteId(siteId);
-        const path = this.buildPath(`/sites/${encodeURIComponent(resolvedSiteId)}/dashboard/traffic-activities`);
         const response = await this.request.get<OmadaApiResponse<unknown>>(path, undefined, customHeaders);
         return this.request.ensureSuccess(response);
     }

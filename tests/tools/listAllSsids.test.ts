@@ -1,84 +1,72 @@
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { OmadaClient } from '../../src/omadaClient/index.js';
+import { NetworkOperations } from '../../src/omadaClient/network.js';
+import type { RequestHandler } from '../../src/omadaClient/request.js';
+import type { SiteOperations } from '../../src/omadaClient/site.js';
 import { registerListAllSsidsTool } from '../../src/tools/listAllSsids.js';
+import type { OmadaApiResponse } from '../../src/types/index.js';
 import * as loggerModule from '../../src/utils/logger.js';
+import { toolHarness } from '../helpers/toolHarness.js';
+
+const WLAN_GROUPS = [
+    { wlanId: 'w1', wlanName: 'Default', ssidList: [{ ssidId: 's1', ssidName: 'Corp' }] },
+    { wlanId: 'gateway', wlanName: 'gateway', ssidList: [] },
+];
 
 describe('tools/listAllSsids', () => {
-    let mockServer: McpServer;
-    let mockClient: OmadaClient;
-    let toolHandler: (args: unknown, extra: { sessionId?: string }) => Promise<unknown>;
-
     beforeEach(() => {
-        mockServer = {
-            registerTool: vi.fn((name, schema, handler) => {
-                toolHandler = handler;
-            }),
-        } as unknown as McpServer;
-
-        mockClient = {
-            listAllSsids: vi.fn(),
-        } as unknown as OmadaClient;
-
-        vi.spyOn(loggerModule.logger, 'info').mockImplementation(() => {
-            // Mock implementation
-        });
-        vi.spyOn(loggerModule.logger, 'error').mockImplementation(() => {
-            // Mock implementation
-        });
+        vi.spyOn(loggerModule.logger, 'info').mockImplementation(() => undefined);
+        vi.spyOn(loggerModule.logger, 'error').mockImplementation(() => undefined);
     });
 
     afterEach(() => {
         vi.restoreAllMocks();
     });
 
-    describe('registerListAllSsidsTool', () => {
-        it('should register the listAllSsids tool with correct schema', () => {
-            registerListAllSsidsTool(mockServer, mockClient);
-            expect(mockServer.registerTool).toHaveBeenCalledWith('listAllSsids', expect.any(Object), expect.any(Function));
-        });
+    function setup(result: unknown = WLAN_GROUPS) {
+        const get = vi.fn(async () => ({ errorCode: 0, result }));
+        const fetchPaginated = vi.fn();
+        const request = {
+            get,
+            fetchPaginated,
+            ensureSuccess: (response: OmadaApiResponse<unknown>) => response.result,
+        } as unknown as RequestHandler;
+        const site = { resolveSiteId: vi.fn(async (siteId?: string) => siteId ?? 'default-site') } as unknown as SiteOperations;
+        const client = new NetworkOperations(request, site, (path) => `/openapi/v1/controller${path}`);
+        return { get, fetchPaginated, tool: toolHarness(registerListAllSsidsTool, client) };
+    }
 
-        it('should execute successfully without siteId', async () => {
-            const mockData = [{ name: 'MyWifi', security: 'WPA2', enabled: true }];
-            (mockClient.listAllSsids as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+    it('sends type 3 by default with one GET and returns the WLAN-group array', async () => {
+        const { get, fetchPaginated, tool } = setup();
 
-            registerListAllSsidsTool(mockServer, mockClient);
+        const result = await tool.invoke();
 
-            const result = await toolHandler({}, { sessionId: 'test-session' });
+        expect(get).toHaveBeenCalledExactlyOnceWith('/openapi/v1/controller/sites/default-site/wireless-network/ssids', { type: 3 }, undefined);
+        expect(fetchPaginated).not.toHaveBeenCalled();
+        expect(result).toEqual(WLAN_GROUPS);
+    });
 
-            expect(mockClient.listAllSsids).toHaveBeenCalledWith(undefined, undefined);
-            expect(result).toEqual({
-                content: [{ type: 'text', text: JSON.stringify(mockData, null, 2) }],
-            });
-        });
+    it.each([1, 2, 3])('passes type %i, site and headers through', async (type) => {
+        const { get, tool } = setup();
+        const headers = { 'X-Test': '1' };
 
-        it('should execute successfully with siteId', async () => {
-            const mockData = [{ name: 'GuestWifi', security: 'WPA3', enabled: false }];
-            (mockClient.listAllSsids as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+        await tool.invoke({ type, siteId: 'site-7', customHeaders: headers });
 
-            registerListAllSsidsTool(mockServer, mockClient);
+        expect(get).toHaveBeenCalledExactlyOnceWith('/openapi/v1/controller/sites/site-7/wireless-network/ssids', { type }, headers);
+    });
 
-            const result = await toolHandler({ siteId: 'test-site' }, { sessionId: 'test-session' });
+    it('rejects device types outside 1..3', () => {
+        const { tool } = setup();
+        const schema = tool.schema();
 
-            expect(mockClient.listAllSsids).toHaveBeenCalledWith('test-site', undefined);
-            expect(result).toEqual({
-                content: [{ type: 'text', text: JSON.stringify(mockData, null, 2) }],
-            });
-        });
+        expect(schema.safeParse({ type: 0 }).success).toBe(false);
+        expect(schema.safeParse({ type: 4 }).success).toBe(false);
+        expect(schema.safeParse({ type: '3' }).success).toBe(false);
+    });
 
-        it('should handle errors', async () => {
-            const error = new Error('API error');
-            (mockClient.listAllSsids as ReturnType<typeof vi.fn>).mockRejectedValue(error);
+    it('surfaces an unexpected non-array response as a tool error', async () => {
+        const { tool } = setup({ data: [], totalRows: 0 });
 
-            registerListAllSsidsTool(mockServer, mockClient);
-
-            await expect(toolHandler({}, { sessionId: 'test-session' })).rejects.toThrow('API error');
-
-            expect(loggerModule.logger.error).toHaveBeenCalledWith('Tool failed', {
-                tool: 'listAllSsids',
-                sessionId: 'test-session',
-                error: 'API error',
-            });
-        });
+        await expect(tool.invoke()).rejects.toThrow('Unexpected SSID list response');
+        expect(loggerModule.logger.error).toHaveBeenCalledWith('Tool failed', expect.objectContaining({ tool: 'listAllSsids' }));
     });
 });

@@ -15,7 +15,7 @@ export function registerGetThreatCountTool(server: McpServer, client: OmadaClien
         'getThreatCount',
         {
             description:
-                'Get the global threat count grouped by severity level (critical, high, medium, low) within a time range. Provides a summary view of the current threat landscape across all sites. Requires startTime and endTime as Unix epoch seconds.',
+                'Get the global threat count per severity level within a time range, across all sites. Returns an object { critical, major, moderate, minor, low } of counts. Requires startTime and endTime as Unix epoch seconds.',
             inputSchema: inputSchema.shape,
         },
         wrapToolHandler('getThreatCount', async ({ startTime, endTime, customHeaders }) =>

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { RequestHandler } from '../../src/omadaClient/request.js';
 import { SecurityOperations } from '../../src/omadaClient/security.js';
 import type { GetThreatListOptions, OmadaApiResponse, PaginatedResult, ThreatInfo } from '../../src/types/index.js';
@@ -137,34 +137,52 @@ describe('omadaClient/security', () => {
     });
 
     describe('getTopThreats', () => {
+        afterEach(() => {
+            vi.useRealTimers();
+        });
+
         it('surfaces a failed success envelope rather than returning no threats', async () => {
             vi.mocked(mockRequest.get).mockResolvedValue({ errorCode: -1005, msg: 'Operation forbidden' });
-            vi.mocked(mockRequest.ensureSuccess).mockImplementation(() => {
-                throw new Error('Operation forbidden');
-            });
             await expect(securityOps.getTopThreats()).rejects.toThrow('Operation forbidden');
         });
 
-        it('should return top threats list', async () => {
-            const mockThreats = [
-                { ip: '1.2.3.4', count: 10 },
-                { ip: '5.6.7.8', count: 5 },
-            ];
-            const mockResponse: OmadaApiResponse<unknown[]> = { errorCode: 0, result: mockThreats };
-            (mockRequest.get as ReturnType<typeof vi.fn>).mockResolvedValue(mockResponse);
+        it('sends a default last-24h window in seconds and returns the geo/classification object', async () => {
+            vi.useFakeTimers({ toFake: ['Date'] });
+            vi.setSystemTime(new Date(1_700_000_000_999));
+            const top = { geo: [{ country: 'NL', count: 3 }], classification: [{ name: 'scan', count: 2 }] };
+            vi.mocked(mockRequest.get).mockResolvedValue({ errorCode: 0, result: top });
 
             const result = await securityOps.getTopThreats();
 
-            expect(mockRequest.get).toHaveBeenCalledWith('/api/security/threat-management/top', undefined, undefined);
-            expect(result).toEqual(mockThreats);
+            expect(mockRequest.get).toHaveBeenCalledWith(
+                '/api/security/threat-management/top',
+                { startTime: 1_700_000_000 - 86_400, endTime: 1_700_000_000 },
+                undefined
+            );
+            expect(result).toEqual(top);
         });
 
-        it('should return empty array when result is null', async () => {
-            const mockResponse = { errorCode: 0, result: null };
-            (mockRequest.get as ReturnType<typeof vi.fn>).mockResolvedValue(mockResponse);
+        it('passes an explicit seconds window and custom headers', async () => {
+            vi.mocked(mockRequest.get).mockResolvedValue({ errorCode: 0, result: { geo: [], classification: [] } });
+            const headers = { 'X-Test': '1' };
 
-            const result = await securityOps.getTopThreats();
-            expect(result).toEqual([]);
+            const result = await securityOps.getTopThreats({ startTime: 1_682_000_000, endTime: 1_682_086_400 }, headers);
+
+            expect(mockRequest.get).toHaveBeenCalledWith(
+                '/api/security/threat-management/top',
+                { startTime: 1_682_000_000, endTime: 1_682_086_400 },
+                headers
+            );
+            expect(result).toEqual({ geo: [], classification: [] });
+        });
+
+        it.each([
+            [{ startTime: 1_682_000_000 }, 'Provide both startTime and endTime in Unix seconds.'],
+            [{ startTime: 1_682_000_000_000, endTime: 1_682_086_400_000 }, 'looks like Unix milliseconds'],
+            [{ startTime: 1_682_086_400, endTime: 1_682_000_000 }, 'is after endTime'],
+        ])('rejects invalid window %j before calling the controller', async (window, message) => {
+            await expect(securityOps.getTopThreats(window)).rejects.toThrow(message);
+            expect(mockRequest.get).not.toHaveBeenCalled();
         });
     });
 

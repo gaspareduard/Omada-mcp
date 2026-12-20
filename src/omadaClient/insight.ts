@@ -1,15 +1,27 @@
 import type { CustomHeaders, OmadaApiResponse, PaginatedResult } from '../types/index.js';
-
+import { resolveSecondWindow } from '../utils/time-window.js';
 import type { RequestHandler } from './request.js';
 import type { SiteOperations } from './site.js';
 
 export interface SiteThreatListOptions {
     page: number;
     pageSize: number;
+    /** Window start, Unix seconds. Provide both bounds or neither (default: the last 24 hours ending now). */
     startTime?: number;
+    /** Window end, Unix seconds. */
     endTime?: number;
+    /** Query archived threats instead of active ones. Default false. */
+    archived?: boolean;
+    /** Severity filter: 0 Critical, 1 Major, 2 Moderate, 3 Minor, 4 Low. */
+    severity?: number;
+    /** Sort by time. */
+    sortTime?: 'asc' | 'desc';
+    /** Fuzzy match on threat description, classification or classification description. */
     searchKey?: string;
 }
+
+/** Default site threat-management window: the last 24 hours, in seconds. */
+export const SITE_THREAT_DEFAULT_WINDOW_SECONDS = 86_400;
 
 /**
  * Insight operations for the Omada API.
@@ -24,26 +36,38 @@ export class InsightOperations {
 
     /**
      * List site-level threat management events.
-     * OperationId: getSiteThreatManagementList
+     * OperationId: getThreatList (09-insight.json)
+     *
+     * The controller requires archived, page, pageSize, filters.startTime and
+     * filters.endTime (Unix seconds); a missing one is answered with HTTP 400.
+     * The window is validated before the site is resolved so bad input never
+     * reaches the controller.
      */
     public async listSiteThreatManagement(
         options: SiteThreatListOptions,
         siteId?: string,
         customHeaders?: CustomHeaders
     ): Promise<PaginatedResult<unknown>> {
+        const window = resolveSecondWindow(
+            { start: options.startTime, end: options.endTime },
+            { defaultSeconds: SITE_THREAT_DEFAULT_WINDOW_SECONDS, names: { start: 'startTime', end: 'endTime' } }
+        );
         const resolvedSiteId = await this.site.resolveSiteId(siteId);
         const path = this.buildPath(`/sites/${encodeURIComponent(resolvedSiteId)}/ips/grid/threat-management`);
 
         const params: Record<string, unknown> = {
+            archived: options.archived ?? false,
             page: options.page,
             pageSize: options.pageSize,
+            'filters.startTime': window.start,
+            'filters.endTime': window.end,
         };
 
-        if (options.startTime !== undefined) {
-            params['filters.startTime'] = options.startTime;
+        if (options.severity !== undefined) {
+            params['filters.severity'] = options.severity;
         }
-        if (options.endTime !== undefined) {
-            params['filters.endTime'] = options.endTime;
+        if (options.sortTime) {
+            params['sorts.time'] = options.sortTime;
         }
         if (options.searchKey) {
             params.searchKey = options.searchKey;

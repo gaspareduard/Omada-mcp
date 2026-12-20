@@ -65,6 +65,35 @@ describe('tools/getLogSettingForSiteV2', () => {
             expect(result).toEqual({ content: [] });
         });
 
+        it('exposes notification event type codes as logKey', async () => {
+            const mockData = {
+                webhookConfig: { webhookEnable: false },
+                alertNotifications: [
+                    { key: 'OSW_DET_STORM', ...{ shortMsg: 'Switch Detected Storm', enable: true, email: true, webhook: false } },
+                    { key: 'not-a-code', webhook: false },
+                ],
+                eventNotifications: [
+                    { key: 'OSW_DET_STORM', ...{ shortMsg: 'Switch Detected Storm', enable: true, email: true, webhook: false } },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            };
+            (mockClient.getLogSettingForSiteV2 as ReturnType<typeof vi.fn>).mockResolvedValue(mockData);
+            registerGetLogSettingForSiteV2Tool(mockServer, mockClient);
+            const result = (await toolHandler({}, { sessionId: 'test-session' })) as { structuredContent: unknown };
+            expect(result.structuredContent).toEqual({
+                webhookConfig: { webhookEnable: false },
+                alertNotifications: [
+                    { ...{ shortMsg: 'Switch Detected Storm', enable: true, email: true, webhook: false }, logKey: 'OSW_DET_STORM' },
+                    { key: 'not-a-code', webhook: false },
+                ],
+                eventNotifications: [
+                    { ...{ shortMsg: 'Switch Detected Storm', enable: true, email: true, webhook: false }, logKey: 'OSW_DET_STORM' },
+                    { key: 'not-a-code', webhook: false },
+                ],
+            });
+            expect(mockData.alertNotifications[0]).toHaveProperty('key', 'OSW_DET_STORM');
+        });
+
         it('should handle errors', async () => {
             const error = new Error('API error');
             (mockClient.getLogSettingForSiteV2 as ReturnType<typeof vi.fn>).mockRejectedValue(error);
